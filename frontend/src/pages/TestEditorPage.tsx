@@ -1397,6 +1397,8 @@ export default function TestEditorPage() {
                       src={`${noVncBaseUrl}/vnc.html?autoconnect=true&resize=scale&view_only=false&path=${encodeURIComponent(noVncWebsocketPath)}`}
                       style={{ width: '100%', height: 500, border: '1px solid #d9d9d9', borderRadius: 8 }}
                       title={t('editor.liveBrowser')}
+                      allow="clipboard-read; clipboard-write; fullscreen"
+                      allowFullScreen
                     />
                   </div>
                 )}

@@ -2,6 +2,7 @@ import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import englishMessages from '../../../shared/locales/en.json';
 import russianMessages from '../../../shared/locales/ru-RU.json';
+import chineseMessages from '../../../shared/locales/zh-CN.json';
 import { BACKEND_URL } from '../utils/runtimeConfig';
 
 export type PublicLocale = {
@@ -14,7 +15,8 @@ let activeLocaleRequest: Promise<PublicLocale> | null = null;
 void i18n.use(initReactI18next).init({
   resources: {
     en: { translation: englishMessages },
-    'ru-RU': { translation: russianMessages }
+    'ru-RU': { translation: russianMessages },
+    'zh-CN': { translation: chineseMessages }
   },
   lng: 'en',
   fallbackLng: 'en',
@@ -41,6 +43,8 @@ export function loadInstanceLocale() {
     i18n.removeResourceBundle(locale.activeLocale, 'translation');
     if (locale.activeLocale === 'ru-RU') {
       i18n.addResourceBundle(locale.activeLocale, 'translation', russianMessages, true, true);
+    } else if (locale.activeLocale === 'zh-CN') {
+      i18n.addResourceBundle(locale.activeLocale, 'translation', chineseMessages, true, true);
     } else if (locale.activeLocale === 'en') {
       i18n.addResourceBundle(locale.activeLocale, 'translation', englishMessages, true, true);
     }

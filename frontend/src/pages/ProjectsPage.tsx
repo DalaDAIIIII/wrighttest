@@ -39,6 +39,7 @@ import { useAuth } from '../context/AuthContext';
 import { StatCard } from '../design-system';
 import { createProject, deleteProject, getProjects, updateProject } from '../api/client';
 import { getProjectDescription } from '../utils/projectSettings';
+import { notifyProjectsUpdated } from '../shell/projectsCache';
 import type { ProjectHealth, ProjectSummary } from '../types';
 
 const { Content } = Layout;
@@ -144,6 +145,7 @@ export default function ProjectsPage() {
       setCreateOpen(false);
       createForm.resetFields();
       await load();
+      notifyProjectsUpdated();
     } finally {
       setCreating(false);
     }
@@ -167,6 +169,7 @@ export default function ProjectsPage() {
       setSelectedProject(null);
       renameForm.resetFields();
       await load();
+      notifyProjectsUpdated();
     } finally {
       setRenaming(false);
     }
@@ -176,6 +179,7 @@ export default function ProjectsPage() {
     await deleteProject(id);
     message.success(t('projects.deleted'));
     await load();
+    notifyProjectsUpdated();
   };
 
   const createMenu = (project: ProjectSummary): MenuProps => ({

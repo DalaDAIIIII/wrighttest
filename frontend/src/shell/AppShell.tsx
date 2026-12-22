@@ -21,26 +21,23 @@ import { APP_DESCRIPTION, APP_NAME } from '../utils/appMeta';
 import { AppShellProvider } from './ShellContext';
 import type { AppShellProject } from './ShellContext';
 import { projectConfigurationNavigation, projectMainNavigation } from './projectNavigation';
+import {
+  PROJECTS_UPDATED_EVENT,
+  getProjectsCacheKey,
+  readCachedProjects,
+  writeCachedProjects
+} from './projectsCache';
 import './shell.css';
 
 const { Sider, Content } = Layout;
 const { Text, Title } = Typography;
 const SIDEBAR_STORAGE_KEY = 'wt_sidebar_collapsed';
 
-function readCachedProjects(cacheKey: string) {
-  try {
-    const value = window.sessionStorage.getItem(cacheKey);
-    return value ? JSON.parse(value) as ProjectSummary[] : [];
-  } catch {
-    return [];
-  }
-}
-
 export default function AppShell() {
   const navigate = useNavigate();
   const { email, isSystemAdmin } = useAuth();
   const { t } = useTranslation();
-  const projectsCacheKey = `wt_projects:${email ?? 'anonymous'}`;
+  const projectsCacheKey = getProjectsCacheKey(email);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [project, setProject] = useState<AppShellProject | null>(null);
   const [projects, setProjects] = useState<ProjectSummary[]>(() => readCachedProjects(projectsCacheKey));
@@ -49,25 +46,35 @@ export default function AppShell() {
   );
 
   useEffect(() => {
-    const cachedProjects = readCachedProjects(projectsCacheKey);
-    if (cachedProjects.length > 0) {
-      setProjects(cachedProjects);
-      return;
-    }
+    setProjects(readCachedProjects(projectsCacheKey));
 
     let cancelled = false;
-    void getProjects()
-      .then((availableProjects) => {
-        if (!cancelled) {
+    let requestId = 0;
+
+    const refreshProjects = () => {
+      const currentRequestId = ++requestId;
+      void getProjects()
+        .then((availableProjects) => {
+          if (cancelled || currentRequestId !== requestId) return;
           setProjects(availableProjects);
-          window.sessionStorage.setItem(projectsCacheKey, JSON.stringify(availableProjects));
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setProjects([]);
-      });
+          writeCachedProjects(projectsCacheKey, availableProjects);
+        })
+        .catch(() => {
+          // Keep whatever is already shown (cached or last successful list) on transient failures.
+        });
+    };
+
+    refreshProjects();
+
+    const handleProjectsUpdated = () => refreshProjects();
+    const handleWindowFocus = () => refreshProjects();
+    window.addEventListener(PROJECTS_UPDATED_EVENT, handleProjectsUpdated);
+    window.addEventListener('focus', handleWindowFocus);
+
     return () => {
       cancelled = true;
+      window.removeEventListener(PROJECTS_UPDATED_EVENT, handleProjectsUpdated);
+      window.removeEventListener('focus', handleWindowFocus);
     };
   }, [projectsCacheKey]);
 

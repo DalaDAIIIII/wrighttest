@@ -1,15 +1,8 @@
 import { chromium, devices } from 'playwright';
 
-const ALLOWED_LOCATOR_PREFIXES = [
-  'page.getByRole(',
-  'page.getByLabel(',
-  'page.getByText(',
-  'page.getByPlaceholder(',
-  'page.getByTestId(',
-  'page.getByTitle(',
-  'page.locator(',
-  'page.getByAltText('
-];
+// Keep this in sync with backend/src/utils/locator.ts. Both must parse the same subset.
+const ALLOWED_LOCATOR_METHODS = ['getByRole', 'getByLabel', 'getByText', 'getByPlaceholder', 'getByTestId', 'getByTitle', 'getByAltText', 'locator'];
+const ALLOWED_CHAIN_METHODS = ['first', 'last', 'nth', 'filter'];
 
 const PLAYWRIGHT_ERROR_HINTS = [
   {
@@ -41,30 +34,282 @@ const PLAYWRIGHT_ERROR_HINTS = [
 const MALFORMED_PAGE_LOCATOR_PREFIX = /^page\d+\./;
 const PRIMARY_SELECTOR_WAIT_MS = 2000;
 const AUTHENTICATED_SELECTOR_WAIT_MS = 5000;
+const ASSERT_COUNT_WAIT_MS = 5000;
 const SELECTOR_POLL_INTERVAL_MS = 100;
 
+function skipQuoted(source, start) {
+  const quote = source[start];
+  let i = start + 1;
+  while (i < source.length) {
+    if (source[i] === '\\') { i += 2; continue; }
+    if (source[i] === quote) return i + 1;
+    i += 1;
+  }
+  throw new Error(`Unterminated string literal in locator: "${source.slice(start, start + 60)}"`);
+}
+
+function skipRegex(source, start) {
+  let i = start + 1;
+  let inClass = false;
+  while (i < source.length) {
+    if (source[i] === '\\') { i += 2; continue; }
+    if (source[i] === '[') inClass = true;
+    else if (source[i] === ']') inClass = false;
+    else if (source[i] === '/' && !inClass) {
+      i += 1;
+      while (i < source.length && /[a-z]/i.test(source[i])) i += 1;
+      return i;
+    }
+    i += 1;
+  }
+  throw new Error(`Unterminated regular expression in locator: "${source.slice(start, start + 60)}"`);
+}
+
+function splitTopLevel(source, separator) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  let previous = '';
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === '\'' || ch === '"') { i = skipQuoted(source, i); previous = ch; continue; }
+    if (ch === '/' && (previous === '' || '(:,{'.includes(previous))) { i = skipRegex(source, i); previous = '/'; continue; }
+    if (ch === '{' || ch === '[' || ch === '(') depth += 1;
+    if (ch === '}' || ch === ']' || ch === ')') depth -= 1;
+    if (depth === 0 && ch === separator) {
+      parts.push(source.slice(start, i));
+      start = i + 1;
+      previous = '';
+      i += 1;
+      continue;
+    }
+    if (!/\s/.test(ch)) previous = ch;
+    i += 1;
+  }
+  if (depth !== 0) throw new Error(`Unbalanced brackets in locator: "${source.slice(0, 80)}"`);
+  parts.push(source.slice(start));
+  return parts;
+}
+
+function unquote(token) {
+  if (skipQuoted(token, 0) !== token.length) throw new Error(`Unsupported locator argument: "${token.slice(0, 60)}"`);
+  let out = '';
+  for (let i = 1; i < token.length - 1; i += 1) {
+    if (token[i] === '\\') {
+      i += 1;
+      const escaped = token[i];
+      out += escaped === 'n' ? '\n' : escaped === 't' ? '\t' : escaped === 'r' ? '\r' : escaped;
+    } else {
+      out += token[i];
+    }
+  }
+  return out;
+}
+
+function parseRegexToken(token) {
+  let i = 1;
+  let inClass = false;
+  let closing = -1;
+  while (i < token.length) {
+    const ch = token[i];
+    if (ch === '\\') { i += 2; continue; }
+    if (ch === '[') inClass = true;
+    else if (ch === ']') inClass = false;
+    else if (ch === '/' && !inClass) { closing = i; break; }
+    i += 1;
+  }
+  if (closing < 0) throw new Error(`Unterminated regular expression in locator: "${token.slice(0, 60)}"`);
+  const flags = token.slice(closing + 1);
+  if (!/^[dgimsuy]*$/.test(flags) || closing + 1 + flags.length !== token.length) {
+    throw new Error(`Unsupported locator argument: "${token.slice(0, 60)}"`);
+  }
+  return new RegExp(token.slice(1, closing), flags);
+}
+
+function parseValue(raw) {
+  const token = raw.trim();
+  if (!token) throw new Error('Locator expression contains an empty argument');
+  if (token[0] === '\'' || token[0] === '"') return unquote(token);
+  if (token[0] === '/') return parseRegexToken(token);
+  if (token === 'true') return true;
+  if (token === 'false') return false;
+  if (token === 'null') return null;
+  if (/^-?\d+(?:\.\d+)?$/.test(token)) return Number(token);
+  if (token[0] === '{' && token[token.length - 1] === '}') {
+    const options = {};
+    for (const pair of splitTopLevel(token.slice(1, -1), ',')) {
+      if (!pair.trim()) continue;
+      const colonParts = splitTopLevel(pair, ':');
+      if (colonParts.length < 2) throw new Error(`Malformed locator option: "${pair.slice(0, 60)}"`);
+      const rawKey = colonParts[0].trim();
+      const key = /^['"]/.test(rawKey) ? unquote(rawKey) : rawKey;
+      if (!/^[A-Za-z_$][\w$]*$/.test(key)) throw new Error(`Malformed locator option name: "${key.slice(0, 40)}"`);
+      options[key] = parseValue(pair.slice(colonParts[0].length + 1));
+    }
+    return options;
+  }
+  throw new Error(`Unsupported locator argument: "${token.slice(0, 60)}"`);
+}
+
+function parseCall(source) {
+  const head = /^([A-Za-z_$][\w$]*)\s*\(/.exec(source);
+  if (!head) throw new Error(`Unsupported locator expression: "${source.slice(0, 80)}"`);
+  let depth = 0;
+  let previous = '';
+  let i = head[0].length - 1;
+  while (i < source.length) {
+    const ch = source[i];
+    if (ch === '\'' || ch === '"') { i = skipQuoted(source, i); previous = ch; continue; }
+    if (ch === '/' && (previous === '' || '(:,{'.includes(previous))) { i = skipRegex(source, i); previous = '/'; continue; }
+    if (ch === '(' || ch === '{' || ch === '[') depth += 1;
+    if (ch === ')' || ch === '}' || ch === ']') {
+      depth -= 1;
+      if (depth === 0) {
+        return { name: head[1], argsSource: source.slice(head[0].length, i), rest: source.slice(i + 1) };
+      }
+    }
+    if (!/\s/.test(ch)) previous = ch;
+    i += 1;
+  }
+  throw new Error(`Unterminated locator call: "${source.slice(0, 80)}"`);
+}
+
+function normalizedSelector(selector) {
+  return selector.trim().replace(/;+\s*$/, '');
+}
+
+function parseArguments(argsSource) {
+  const trimmed = argsSource.trim();
+  if (!trimmed) return [];
+  return splitTopLevel(trimmed, ',')
+    .filter((part) => part.trim() !== '')
+    .map((part) => parseValue(part));
+}
+
+function assertArgumentCount(args, max, method) {
+  if (args.length > max) throw new Error(`Locator "${method}" accepts at most ${max} argument(s).`);
+}
+
+function asSelectorArgument(args, method) {
+  const value = args[0];
+  if (typeof value === 'string' || value instanceof RegExp) return value;
+  throw new Error(`Locator "${method}" requires a string or regular expression as its first argument.`);
+}
+
+function asOptionsArgument(args, method) {
+  const value = args[1];
+  if (value === undefined) return {};
+  if (!value || typeof value !== 'object' || value instanceof RegExp || Array.isArray(value)) {
+    throw new Error(`Locator "${method}" requires an options object as its second argument.`);
+  }
+  return value;
+}
+
+function buildRootLocator(page, method, args) {
+  assertArgumentCount(args, 2, method);
+  const target = asSelectorArgument(args, method);
+  const options = asOptionsArgument(args, method);
+  switch (method) {
+    case 'getByRole':
+      if (typeof target !== 'string') throw new Error('Locator "getByRole" requires a string role as its first argument.');
+      return page.getByRole(target, options);
+    case 'getByLabel':
+      return page.getByLabel(target, options);
+    case 'getByText':
+      return page.getByText(target, options);
+    case 'getByPlaceholder':
+      return page.getByPlaceholder(target, options);
+    case 'getByTitle':
+      return page.getByTitle(target, options);
+    case 'getByAltText':
+      return page.getByAltText(target, options);
+    case 'getByTestId':
+      if (Object.keys(options).length > 0) throw new Error('Locator "getByTestId" does not accept options.');
+      return page.getByTestId(target);
+    case 'locator':
+      if (typeof target !== 'string') throw new Error('Locator "locator" requires a string selector as its first argument.');
+      return page.locator(target, options);
+    default:
+      throw new Error(`Unsafe locator rejected: "${method}"`);
+  }
+}
+
+function applyChain(locator, method, args) {
+  switch (method) {
+    case 'first':
+    case 'last':
+      assertArgumentCount(args, 0, method);
+      return method === 'first' ? locator.first() : locator.last();
+    case 'nth': {
+      assertArgumentCount(args, 1, method);
+      const index = args[0];
+      if (typeof index !== 'number' || !Number.isInteger(index) || index < 0) {
+        throw new Error('Locator "nth" requires a non-negative integer index.');
+      }
+      return locator.nth(index);
+    }
+    case 'filter': {
+      assertArgumentCount(args, 1, method);
+      const filterOptions = args[0];
+      if (args.length !== 1 || !filterOptions || typeof filterOptions !== 'object' || filterOptions instanceof RegExp || Array.isArray(filterOptions)) {
+        throw new Error('Locator "filter" requires an options object.');
+      }
+      return locator.filter(filterOptions);
+    }
+    default:
+      throw new Error(`Unsafe locator rejected: "${method}"`);
+  }
+}
+
+function parseLocatorExpression(normalized) {
+  const rejected = `Unsafe locator rejected: "${normalized.slice(0, 50)}"`;
+  let rest = normalized.slice('page.'.length);
+  const head = parseCall(rest);
+  if (!ALLOWED_LOCATOR_METHODS.includes(head.name)) throw new Error(rejected);
+
+  const chains = [];
+  rest = head.rest;
+  while (rest.startsWith('.')) {
+    const chain = parseCall(rest.slice(1));
+    if (!ALLOWED_CHAIN_METHODS.includes(chain.name)) throw new Error(rejected);
+    chains.push({ method: chain.name, args: parseArguments(chain.argsSource) });
+    rest = chain.rest;
+  }
+  if (rest.trim() !== '') throw new Error(`Unsupported locator expression: "${normalized.slice(0, 80)}"`);
+
+  return { method: head.name, args: parseArguments(head.argsSource), chains };
+}
+
 function isSafeLocator(selector) {
-  const normalized = selector.trim();
-  return ALLOWED_LOCATOR_PREFIXES.some((prefix) => normalized.startsWith(prefix));
+  const normalized = normalizedSelector(selector);
+  if (!normalized.startsWith('page.')) return false;
+  try {
+    parseLocatorExpression(normalized);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function resolveLocator(page, selector) {
-  const normalized = selector.trim();
+  const normalized = normalizedSelector(selector);
   if (MALFORMED_PAGE_LOCATOR_PREFIX.test(normalized)) {
     throw new Error(
       `Malformed locator rejected: "${normalized.slice(0, 80)}". Use "page." for Playwright locators, not "page1." or other variants.`
     );
   }
 
-  if (normalized.startsWith('page.')) {
-    if (!isSafeLocator(normalized)) {
-      throw new Error(`Unsafe locator rejected: "${normalized.slice(0, 50)}"`);
-    }
-    const expression = normalized.slice('page.'.length);
-    return eval(`page.${expression}`);
+  if (!normalized.startsWith('page.')) {
+    return page.locator(normalized);
   }
 
-  return page.locator(normalized);
+  const parsed = parseLocatorExpression(normalized);
+  let locator = buildRootLocator(page, parsed.method, parsed.args);
+  for (const chain of parsed.chains) {
+    locator = applyChain(locator, chain.method, chain.args);
+  }
+  return locator;
 }
 
 async function waitForUniqueSelector(page, selector, timeoutMs = PRIMARY_SELECTOR_WAIT_MS) {
@@ -314,6 +559,21 @@ async function validateSteps(url, steps, device, storageState) {
         continue;
       }
 
+      if (step.action === 'assertHidden') {
+        results.push({ index, status: 'skipped', selector: step.selector });
+        continue;
+      }
+
+      if (!pageKnown) {
+        results.push({
+          index,
+          status: 'skipped',
+          selector: step.selector,
+          error: 'Skipped because the current page depends on unresolved variables'
+        });
+        continue;
+      }
+
       if (step.action === 'assertCount') {
         if (!step.expected || hasUnresolvedVariables(step.expected)) {
           results.push({ index, status: 'skipped', selector: step.selector });
@@ -321,7 +581,7 @@ async function validateSteps(url, steps, device, storageState) {
         }
 
         const expectedCount = Number(step.expected);
-        if (Number.isNaN(expectedCount)) {
+        if (!Number.isInteger(expectedCount) || expectedCount < 0) {
           results.push({
             index,
             status: 'not_found',
@@ -341,8 +601,27 @@ async function validateSteps(url, steps, device, storageState) {
           continue;
         }
 
-        const locator = resolveLocator(page, step.selector);
-        const count = await locator.count();
+        let locator;
+        try {
+          locator = resolveLocator(page, step.selector);
+        } catch (error) {
+          results.push({
+            index,
+            status: 'action_failed',
+            selector: step.selector,
+            resolvedCount: 0,
+            error: summarizePlaywrightError(error)
+          });
+          continue;
+        }
+
+        const startedAt = Date.now();
+        let count = await locator.count().catch(() => 0);
+        while (count !== expectedCount && Date.now() - startedAt < ASSERT_COUNT_WAIT_MS) {
+          await page.waitForTimeout(SELECTOR_POLL_INTERVAL_MS);
+          count = await locator.count().catch(() => 0);
+        }
+
         if (count === expectedCount) {
           results.push({ index, status: 'ok', selector: step.selector, resolvedCount: count });
         } else {
@@ -354,21 +633,6 @@ async function validateSteps(url, steps, device, storageState) {
             error: `Expected ${expectedCount} elements, found ${count}`
           });
         }
-        continue;
-      }
-
-      if (step.action === 'assertHidden') {
-        results.push({ index, status: 'skipped', selector: step.selector });
-        continue;
-      }
-
-      if (!pageKnown) {
-        results.push({
-          index,
-          status: 'skipped',
-          selector: step.selector,
-          error: 'Skipped because the current page depends on unresolved variables'
-        });
         continue;
       }
 

@@ -81,6 +81,7 @@ import AppFooter from '../components/AppFooter';
 import RunStatusBadge from '../components/RunStatusBadge';
 import { EmptyState, ErrorState, PageHeader, StatCard } from '../design-system';
 import { useProjectShell } from '../shell/ProjectShellContext';
+import { notifyProjectsUpdated } from '../shell/projectsCache';
 import {
   clearProjectSettingsDraft,
   getProjectDefaultDeviceOptions,
@@ -1550,6 +1551,7 @@ export default function ProjectPage() {
       if (nextName !== project.name) {
         const updated = await updateProject(project.id, { name: nextName });
         setProject((current) => (current ? { ...current, ...updated, name: updated.name } : current));
+        notifyProjectsUpdated();
       }
       writeProjectSettingsDraft(project.id, {
         description: nextDescription,
@@ -1597,6 +1599,7 @@ export default function ProjectPage() {
       await deleteProject(project.id);
       message.success(t('projectSettings.deletedToast'));
       setDeleteProjectModalOpen(false);
+      notifyProjectsUpdated();
       navigate('/projects');
     } catch {
       message.error(t('projectSettings.deleteFailed'));

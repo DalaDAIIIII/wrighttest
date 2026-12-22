@@ -26,6 +26,13 @@ test('system admin creates and opens a project from the Projects page', async ({
     const projectLink = page.getByRole('link', { name: projectName });
     await expect(projectLink).toBeVisible();
 
+    const projectSwitcher = page.locator('.wt-app-shell__project-switcher .ant-select');
+    await expect(projectSwitcher).toBeVisible();
+    await projectSwitcher.click();
+    await expect(page.getByText(projectName, { exact: true }).last()).toBeVisible();
+    await expect(page.getByText(workspace.projectName, { exact: true }).last()).toBeVisible();
+    await page.keyboard.press('Escape');
+
     const projectsResponse = await workspace.adminApi.get('/projects');
     expect(projectsResponse.ok()).toBeTruthy();
     const projects = await projectsResponse.json() as Array<{ id: string; name: string }>;
@@ -36,6 +43,11 @@ test('system admin creates and opens a project from the Projects page', async ({
     await expect(page.getByRole('heading', { name: 'Checks' })).toBeVisible();
     await expect(page.getByRole('link', { name: projectName })).toBeVisible();
     await expect(page.getByRole('combobox', { name: 'Switch project' })).toBeVisible();
+
+    await projectSwitcher.click();
+    await page.getByText(workspace.projectName, { exact: true }).last().click();
+    await expect(page).toHaveURL(new RegExp(`/projects/${workspace.projectId}/checks$`));
+    await expect(page.getByRole('link', { name: workspace.projectName })).toBeVisible();
   } finally {
     if (createdProjectId) {
       await workspace.adminApi.delete(`/projects/${createdProjectId}`);
