@@ -6,8 +6,8 @@ For MCP installation, API-token creation, client configuration, roles, and the c
 
 ## Generation workflow
 
-1. Resolve the requested project and confirm the caller has Editor or Owner access. A Viewer may inspect runs, but cannot create, edit, or run Checks.
-2. Start a fresh unauthenticated browser session on the user-approved public URL and inspect its bounded accessibility snapshot.
+1. Resolve the requested project and confirm the caller has Editor or Owner access. A Viewer may inspect runs, but cannot create, edit, or run Checks. Load the project's knowledge base with `list_project_knowledge`/`get_project_knowledge`; when multiple knowledge bases exist, select one by `knowledgeId` or `name`, match page/feature aliases, and reuse a matching feature template plus its `globalAssertionRules` as the starting point.
+2. Start a fresh unauthenticated browser session on the user-approved public URL and inspect its bounded accessibility snapshot. Verify every knowledge-base selector and expected state on the live page before relying on it.
 3. Explore only actions needed to understand the requested scenarios. Use observed labels, roles, text, stable test IDs, or stable CSS locators. Re-snapshot after navigation or state changes.
 4. Present a structured plan before creating records. Each scenario lists its goal, observed actions, evidence-backed expected result, feasibility, and safety constraints.
 5. Create at most five Checks, one per justified scenario. Build Steps from observed interactions and add assertions only for outcomes actually seen. A click alone does not establish a successful result.

@@ -449,6 +449,7 @@ export interface Test {
   device?: string | null;
   environmentId?: string | null;
   useProjectAuthentication: boolean;
+  isTrial?: boolean;
   steps: Step[];
   testData: TestDataCase[];
   projectId: string;
@@ -550,4 +551,213 @@ export interface TestRunBatch {
     currentStep?: number | null;
     totalSteps?: number | null;
   }>;
+}
+
+export interface KnowledgeIssue {
+  code: string;
+  detail?: string;
+  stepIndex?: number;
+}
+
+export interface KnowledgeValidation {
+  valid: boolean;
+  issues: KnowledgeIssue[];
+}
+
+export interface KnowledgeFeature {
+  id: string;
+  name: string;
+  description: string;
+  aliases: string[];
+  requiresAuth?: boolean;
+  template: {
+    url?: string;
+    requiresAuth?: boolean;
+    steps: Step[];
+  };
+  validation: KnowledgeValidation;
+}
+
+export interface KnowledgePageModel {
+  id: string;
+  name: string;
+  description: string;
+  url: string;
+  requiresAuth: boolean;
+  aliases: string[];
+  features: KnowledgeFeature[];
+  validation: KnowledgeValidation;
+}
+
+export interface KnowledgeFeatureDocument {
+  id: string;
+  name: string;
+  description?: string;
+  aliases?: string[];
+  template?: {
+    url?: string;
+    requiresAuth?: boolean;
+    steps?: Step[];
+  };
+}
+
+export interface KnowledgePageDocument {
+  id: string;
+  name: string;
+  description?: string;
+  url?: string;
+  requiresAuth?: boolean;
+  aliases?: string[];
+  features?: KnowledgeFeatureDocument[];
+}
+
+export interface KnowledgeDocument {
+  name: string;
+  version?: string;
+  description?: string;
+  defaultProjectName?: string;
+  defaultEnvironmentName?: string;
+  globalAssertionRules?: string[];
+  pages?: KnowledgePageDocument[];
+}
+
+export interface KnowledgeListItem {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  pages: number;
+  features: number;
+  issueCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface KnowledgeListResponse {
+  items: KnowledgeListItem[];
+}
+
+export interface KnowledgeResponse {
+  id: string | null;
+  source: {
+    kind: string;
+    file: string;
+  };
+  document: KnowledgeDocument;
+  knowledge: {
+    name: string;
+    version: string;
+    description: string;
+    defaultProjectName: string;
+    defaultEnvironmentName: string;
+    globalAssertionRules: string[];
+    pages: KnowledgePageModel[];
+  };
+  summary: {
+    pages: number;
+    features: number;
+    validPages: number;
+    validFeatures: number;
+    invalidFeatures: number;
+    issueCount: number;
+  };
+}
+
+export interface KnowledgeCheckSummary {
+  testId: string;
+  name: string;
+  url: string;
+  environmentId: string | null;
+  pageId: string;
+  featureId: string;
+  featureName: string;
+  lastRun: {
+    id: string;
+    status: TestRun['status'];
+    startedAt: string;
+    finishedAt: string | null;
+    durationMs: number | null;
+  } | null;
+}
+
+export interface KnowledgeMaterializeItem {
+  pageId: string;
+  pageName: string;
+  featureId: string;
+  featureName: string;
+  testId: string | null;
+  status: 'created' | 'updated' | 'skipped';
+  issues?: KnowledgeIssue[];
+}
+
+export interface KnowledgeMaterializeResult {
+  items: KnowledgeMaterializeItem[];
+  summary: { created: number; updated: number; skipped: number };
+}
+
+export interface KnowledgeBatchTrialItem {
+  pageId: string;
+  pageName: string;
+  featureId: string;
+  featureName: string;
+  testId: string | null;
+  testRunId: string | null;
+  status: 'started' | 'skipped';
+  issues?: KnowledgeIssue[];
+  detail?: string;
+}
+
+export interface KnowledgeBatchTrialResult {
+  items: KnowledgeBatchTrialItem[];
+  summary: { started: number; skipped: number };
+}
+
+export interface KnowledgeVersionSummary {
+  id: string;
+  name: string;
+  version: string;
+  pages: number;
+  features: number;
+  createdBy: string | null;
+  createdAt: string;
+}
+
+export interface KnowledgeVersionDetail extends KnowledgeVersionSummary {
+  document: KnowledgeDocument;
+}
+
+export interface KnowledgeFieldChange {
+  field: string;
+  from: string;
+  to: string;
+}
+
+export interface KnowledgeVersionDiff {
+  from: { id: string | null; label: string; version: string; createdAt: string | null };
+  to: { id: string | null; label: string; version: string; createdAt: string | null };
+  meta: KnowledgeFieldChange[];
+  pages: {
+    added: Array<{ id: string; name: string }>;
+    removed: Array<{ id: string; name: string }>;
+    changed: Array<{ id: string; name: string; fields: KnowledgeFieldChange[] }>;
+  };
+  features: {
+    added: Array<{ pageId: string; pageName: string; id: string; name: string }>;
+    removed: Array<{ pageId: string; pageName: string; id: string; name: string }>;
+    changed: Array<{
+      pageId: string;
+      pageName: string;
+      id: string;
+      name: string;
+      fields: KnowledgeFieldChange[];
+    }>;
+  };
+  summary: {
+    pagesAdded: number;
+    pagesRemoved: number;
+    pagesChanged: number;
+    featuresAdded: number;
+    featuresRemoved: number;
+    featuresChanged: number;
+  };
 }

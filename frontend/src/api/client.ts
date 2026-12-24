@@ -21,7 +21,16 @@ import type {
   TestRun,
   TestRunBatch,
   RunsResponse,
-  ValidationReport
+  ValidationReport,
+  KnowledgeDocument,
+  KnowledgeListResponse,
+  KnowledgeResponse,
+  KnowledgeCheckSummary,
+  KnowledgeMaterializeResult,
+  KnowledgeBatchTrialResult,
+  KnowledgeVersionSummary,
+  KnowledgeVersionDetail,
+  KnowledgeVersionDiff
 } from '../types';
 import { BACKEND_URL } from '../utils/runtimeConfig';
 
@@ -465,3 +474,82 @@ export const startRecording = (
 
 export const stopRecording = (sessionId: string) =>
   api.post<{ steps: Step[] }>(`/recordings/${sessionId}/stop`).then((r) => r.data);
+
+export const listKnowledge = (projectId: string) =>
+  api.get<KnowledgeListResponse>(`/projects/${projectId}/knowledge`).then((r) => r.data);
+
+export const getKnowledge = (projectId: string, knowledgeId: string) =>
+  api.get<KnowledgeResponse>(`/projects/${projectId}/knowledge/${knowledgeId}`).then((r) => r.data);
+
+export const getSampleKnowledge = (projectId: string) =>
+  api.get<KnowledgeResponse>(`/projects/${projectId}/knowledge/sample`).then((r) => r.data);
+
+export const validateKnowledge = (projectId: string, document: KnowledgeDocument) =>
+  api.post<KnowledgeResponse>(`/projects/${projectId}/knowledge/validate`, { document }).then((r) => r.data);
+
+export const createKnowledge = (projectId: string, document: KnowledgeDocument) =>
+  api.post<KnowledgeResponse>(`/projects/${projectId}/knowledge`, { document }).then((r) => r.data);
+
+export const saveKnowledge = (projectId: string, knowledgeId: string, document: KnowledgeDocument) =>
+  api.put<KnowledgeResponse>(`/projects/${projectId}/knowledge/${knowledgeId}`, { document }).then((r) => r.data);
+
+export const resetKnowledge = (projectId: string, knowledgeId: string) =>
+  api.post<KnowledgeResponse>(`/projects/${projectId}/knowledge/${knowledgeId}/reset`).then((r) => r.data);
+
+export const deleteKnowledge = (projectId: string, knowledgeId: string) =>
+  api.delete<{ deleted: boolean; knowledgeId: string }>(`/projects/${projectId}/knowledge/${knowledgeId}`).then((r) => r.data);
+
+export const listKnowledgeChecks = (projectId: string, knowledgeId: string) =>
+  api.get<{ items: KnowledgeCheckSummary[] }>(`/projects/${projectId}/knowledge/${knowledgeId}/checks`).then((r) => r.data);
+
+export const materializeKnowledgeChecks = (
+  projectId: string,
+  knowledgeId: string,
+  data: { pageId?: string; featureIds?: string[]; environmentId?: string; overwrite?: boolean }
+) =>
+  api.post<KnowledgeMaterializeResult>(`/projects/${projectId}/knowledge/${knowledgeId}/materialize`, data).then((r) => r.data);
+
+export const startKnowledgeBatchTrial = (
+  projectId: string,
+  knowledgeId: string,
+  data: { pageId?: string; featureIds?: string[]; environmentId?: string }
+) =>
+  api.post<KnowledgeBatchTrialResult>(`/projects/${projectId}/knowledge/${knowledgeId}/trial-runs`, data).then((r) => r.data);
+
+export const listKnowledgeVersions = (projectId: string, knowledgeId: string) =>
+  api
+    .get<{ items: KnowledgeVersionSummary[]; retention: number }>(
+      `/projects/${projectId}/knowledge/${knowledgeId}/versions`
+    )
+    .then((r) => r.data);
+
+export const getKnowledgeVersion = (projectId: string, knowledgeId: string, versionId: string) =>
+  api
+    .get<KnowledgeVersionDetail>(`/projects/${projectId}/knowledge/${knowledgeId}/versions/${versionId}`)
+    .then((r) => r.data);
+
+export const diffKnowledgeVersion = (
+  projectId: string,
+  knowledgeId: string,
+  versionId: string,
+  against?: string
+) =>
+  api
+    .get<KnowledgeVersionDiff>(`/projects/${projectId}/knowledge/${knowledgeId}/versions/${versionId}/diff`, {
+      params: against ? { against } : undefined
+    })
+    .then((r) => r.data);
+
+export const restoreKnowledgeVersion = (projectId: string, knowledgeId: string, versionId: string) =>
+  api
+    .post<KnowledgeResponse>(`/projects/${projectId}/knowledge/${knowledgeId}/versions/${versionId}/restore`)
+    .then((r) => r.data);
+
+export const startKnowledgeTrialRun = (
+  projectId: string,
+  data: { knowledgeId?: string; pageId: string; featureId: string; environmentId?: string }
+) =>
+  api.post<{ testRunId: string; testId: string; status: string }>(
+    `/projects/${projectId}/knowledge/trial-run`,
+    data
+  ).then((r) => r.data);

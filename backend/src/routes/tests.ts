@@ -62,7 +62,7 @@ export async function testRoutes(fastify: FastifyInstance) {
     }
 
     return prisma.test.findMany({
-      where: { projectId: req.params.projectId },
+      where: { projectId: req.params.projectId, isTrial: false },
       include: { _count: { select: { runs: true } } },
       orderBy: { createdAt: 'desc' }
     });

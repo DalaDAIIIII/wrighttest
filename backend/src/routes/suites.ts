@@ -31,7 +31,7 @@ function suiteTestIds(value: unknown): string[] {
 }
 
 async function validateConfig(projectId: string, testIds: string[], executionMode: 'INDEPENDENT' | 'SEQUENTIAL', config: SuiteExecutionConfig) {
-  const tests = await prisma.test.findMany({ where: { id: { in: testIds }, projectId }, select: { id: true, steps: true, testData: true } });
+  const tests = await prisma.test.findMany({ where: { id: { in: testIds }, projectId, isTrial: false }, select: { id: true, steps: true, testData: true } });
   if (tests.length !== testIds.length) throw new Error('All tests must belong to the project');
   validateSuiteConfiguration({ executionMode, testIds, config, tests });
 }
@@ -73,7 +73,8 @@ export async function suiteRoutes(fastify: FastifyInstance) {
     const availableTests = await prisma.test.findMany({
       where: {
         id: { in: testIds },
-        projectId: req.params.projectId
+        projectId: req.params.projectId,
+        isTrial: false
       },
       select: { id: true }
     });

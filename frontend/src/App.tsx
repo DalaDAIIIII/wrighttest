@@ -24,6 +24,7 @@ const NotFoundPage = lazy(() => import('./shell/NotFoundPage'));
 const InstanceLanguagePage = lazy(() => import('./pages/InstanceLanguagePage'));
 const ConnectionsPage = lazy(() => import('./pages/ConnectionsPage'));
 const ProjectVariablesPage = lazy(() => import('./pages/ProjectVariablesPage'));
+const KnowledgePage = lazy(() => import('./pages/KnowledgePage'));
 const SuiteRunResultPage = lazy(() => import('./pages/SuiteRunResultPage'));
 
 function ProtectedRoute({ children }: { children: ReactNode }) {
@@ -81,6 +82,7 @@ function LocalizedRoutes() {
             <Route path="variables" element={<ProjectVariablesPage />} />
             <Route path="authentication" element={<ProjectPage />} />
             <Route path="connections" element={<ConnectionsPage />} />
+            <Route path="knowledge" element={<KnowledgePage />} />
             <Route path="alerts" element={<ProjectPage />} />
             <Route path="notifications" element={<LegacyNotificationsRedirect />} />
             <Route path="settings" element={<ProjectPage />} />

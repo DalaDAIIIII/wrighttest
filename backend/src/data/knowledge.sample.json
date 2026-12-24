@@ -1,0 +1,191 @@
+{
+  "name": "示例知识库",
+  "version": "1.0.0",
+  "description": "内置示例数据，仅用于演示知识库可视化结构，后续可替换为真实业务案例。",
+  "defaultProjectName": "示例项目",
+  "defaultEnvironmentName": "测试环境",
+  "globalAssertionRules": [
+    "每个操作步骤之后必须至少包含一个结果断言，避免只操作不校验。",
+    "断言需同时覆盖页面可见状态与关键业务文案或数值。",
+    "入口地址统一使用 {{BASE_URL}} 占位，不写入固定域名。",
+    "涉及业务数据的步骤优先使用变量占位，避免硬编码测试数据。"
+  ],
+  "pages": [
+    {
+      "id": "login",
+      "name": "登录页",
+      "description": "系统统一登录入口，覆盖成功登录与失败提示场景。",
+      "url": "{{BASE_URL}}/login",
+      "requiresAuth": false,
+      "aliases": ["登录", "登陆", "login", "sign in"],
+      "features": [
+        {
+          "id": "login-success",
+          "name": "账号密码登录",
+          "description": "使用有效账号密码登录并进入工作台。",
+          "aliases": ["登录系统", "账号登录", "用户登录"],
+          "template": {
+            "url": "{{BASE_URL}}/login",
+            "requiresAuth": false,
+            "steps": [
+              { "action": "goto", "value": "{{BASE_URL}}/login" },
+              { "action": "fill", "selector": "[data-testid=\"login-username\"]", "value": "{{USERNAME}}" },
+              { "action": "fill", "selector": "[data-testid=\"login-password\"]", "value": "{{PASSWORD}}" },
+              { "action": "click", "selector": "[data-testid=\"login-submit\"]" },
+              { "action": "assertURL", "expected": "{{BASE_URL}}/dashboard" },
+              { "action": "assertVisible", "selector": "[data-testid=\"dashboard-header\"]" }
+            ]
+          }
+        },
+        {
+          "id": "login-error",
+          "name": "错误密码登录提示",
+          "description": "输入错误密码后停留在登录页并展示错误提示。",
+          "aliases": ["登录失败", "错误密码", "login failed"],
+          "template": {
+            "url": "{{BASE_URL}}/login",
+            "requiresAuth": false,
+            "steps": [
+              { "action": "goto", "value": "{{BASE_URL}}/login" },
+              { "action": "fill", "selector": "[data-testid=\"login-username\"]", "value": "{{USERNAME}}" },
+              { "action": "fill", "selector": "[data-testid=\"login-password\"]", "value": "wrong-password" },
+              { "action": "click", "selector": "[data-testid=\"login-submit\"]" },
+              { "action": "assertVisible", "selector": "[data-testid=\"login-error\"]" },
+              { "action": "assertText", "selector": "[data-testid=\"login-error\"]", "expected": "用户名或密码错误" }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "inventory",
+      "name": "库存管理",
+      "description": "库存列表查询与库存数量调整。",
+      "url": "{{BASE_URL}}/inventory",
+      "requiresAuth": true,
+      "aliases": ["库存", "仓储", "inventory", "stock"],
+      "features": [
+        {
+          "id": "inventory-search",
+          "name": "按商品名称查询库存",
+          "description": "在库存列表中按商品名称检索并校验结果。",
+          "aliases": ["查询库存", "库存查询", "搜索商品库存"],
+          "template": {
+            "url": "{{BASE_URL}}/inventory",
+            "steps": [
+              { "action": "goto", "value": "{{BASE_URL}}/inventory" },
+              { "action": "waitForSelector", "selector": "[data-testid=\"inventory-table\"]" },
+              { "action": "fill", "selector": "[data-testid=\"inventory-search\"]", "value": "{{PRODUCT_NAME}}" },
+              { "action": "click", "selector": "[data-testid=\"inventory-search-submit\"]" },
+              { "action": "assertVisible", "selector": "[data-testid=\"inventory-row\"]" },
+              { "action": "assertText", "selector": "[data-testid=\"inventory-row-name\"]", "expected": "{{PRODUCT_NAME}}" }
+            ]
+          }
+        },
+        {
+          "id": "inventory-adjust",
+          "name": "调整库存数量",
+          "description": "修改指定商品库存数量并校验保存结果。",
+          "aliases": ["库存调整", "修改库存", "stock adjustment"],
+          "template": {
+            "url": "{{BASE_URL}}/inventory",
+            "steps": [
+              { "action": "goto", "value": "{{BASE_URL}}/inventory" },
+              { "action": "click", "selector": "[data-testid=\"inventory-row-actions\"]" },
+              { "action": "click", "selector": "[data-testid=\"inventory-adjust-button\"]" },
+              { "action": "fill", "selector": "[data-testid=\"inventory-adjust-quantity\"]", "value": "{{ADJUST_QUANTITY}}" },
+              { "action": "click", "selector": "[data-testid=\"inventory-adjust-save\"]" },
+              { "action": "assertVisible", "selector": "[data-testid=\"toast-success\"]" },
+              { "action": "assertText", "selector": "[data-testid=\"inventory-row-quantity\"]", "expected": "{{EXPECTED_QUANTITY}}" }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "cart",
+      "name": "购物车",
+      "description": "商品加入购物车与移除购物车商品。",
+      "url": "{{BASE_URL}}/cart",
+      "requiresAuth": true,
+      "aliases": ["购物车", "cart", "shopping cart"],
+      "features": [
+        {
+          "id": "cart-add",
+          "name": "添加商品到购物车",
+          "description": "在商品列表添加商品并确认购物车条目出现。",
+          "aliases": ["加入购物车", "添加购物车", "add to cart"],
+          "template": {
+            "url": "{{BASE_URL}}/products",
+            "steps": [
+              { "action": "goto", "value": "{{BASE_URL}}/products" },
+              { "action": "click", "selector": "[data-testid=\"product-add-cart\"]" },
+              { "action": "assertText", "selector": "[data-testid=\"cart-badge\"]", "expected": "{{CART_ITEM_COUNT}}" },
+              { "action": "goto", "value": "{{BASE_URL}}/cart" },
+              { "action": "assertVisible", "selector": "[data-testid=\"cart-item-row\"]" }
+            ]
+          }
+        },
+        {
+          "id": "cart-remove",
+          "name": "从购物车移除商品",
+          "description": "移除购物车商品并展示空购物车状态。",
+          "aliases": ["删除购物车商品", "移除购物车", "remove from cart"],
+          "template": {
+            "url": "{{BASE_URL}}/cart",
+            "steps": [
+              { "action": "goto", "value": "{{BASE_URL}}/cart" },
+              { "action": "click", "selector": "[data-testid=\"cart-remove-item\"]" },
+              { "action": "assertHidden", "selector": "[data-testid=\"cart-item-row\"]" },
+              { "action": "assertVisible", "selector": "[data-testid=\"cart-empty\"]" }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "checkout",
+      "name": "结算下单",
+      "description": "提交订单与查询订单状态。",
+      "url": "{{BASE_URL}}/checkout",
+      "requiresAuth": true,
+      "aliases": ["结算", "下单", "checkout", "order"],
+      "features": [
+        {
+          "id": "checkout-submit",
+          "name": "提交订单",
+          "description": "填写收货信息并提交订单，保存订单号。",
+          "aliases": ["创建订单", "提交订单", "place order"],
+          "template": {
+            "url": "{{BASE_URL}}/checkout",
+            "steps": [
+              { "action": "goto", "value": "{{BASE_URL}}/checkout" },
+              { "action": "fill", "selector": "[data-testid=\"checkout-receiver\"]", "value": "{{RECEIVER_NAME}}" },
+              { "action": "fill", "selector": "[data-testid=\"checkout-phone\"]", "value": "{{RECEIVER_PHONE}}" },
+              { "action": "click", "selector": "[data-testid=\"checkout-submit\"]" },
+              { "action": "assertVisible", "selector": "[data-testid=\"order-success\"]" },
+              { "action": "captureValue", "selector": "[data-testid=\"order-number\"]", "captureSource": "text", "saveAs": "ORDER_NO" },
+              { "action": "assertURL", "expected": "{{BASE_URL}}/orders", "options": { "exact": false } }
+            ]
+          }
+        },
+        {
+          "id": "checkout-search-order",
+          "name": "查询订单状态",
+          "description": "在订单列表按订单号查询并校验订单状态。",
+          "aliases": ["订单查询", "查询订单", "order status"],
+          "template": {
+            "url": "{{BASE_URL}}/orders",
+            "steps": [
+              { "action": "goto", "value": "{{BASE_URL}}/orders" },
+              { "action": "fill", "selector": "[data-testid=\"order-search\"]", "value": "{{ORDER_NO}}" },
+              { "action": "click", "selector": "[data-testid=\"order-search-submit\"]" },
+              { "action": "assertVisible", "selector": "[data-testid=\"order-list\"]" },
+              { "action": "assertText", "selector": "[data-testid=\"order-status\"]", "expected": "{{ORDER_STATUS}}" }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

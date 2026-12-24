@@ -95,6 +95,7 @@ export async function projectRoutes(fastify: FastifyInstance) {
           }
         },
         tests: {
+          where: { isTrial: false },
           select: {
             id: true
           }
@@ -226,6 +227,7 @@ export async function projectRoutes(fastify: FastifyInstance) {
       where: { id: req.params.id },
       include: {
       tests: {
+        where: { isTrial: false },
         include: {
           _count: { select: { runs: true } },
           schedules: {

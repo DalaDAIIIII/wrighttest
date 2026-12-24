@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import {
   BellOutlined,
+  BookOutlined,
   CodeOutlined,
   DatabaseOutlined,
   CalendarOutlined,
@@ -33,6 +34,7 @@ export const projectConfigurationNavigation: ProjectNavigationItem[] = [
   { key: 'variables', icon: <CodeOutlined /> },
   { key: 'authentication', icon: <KeyOutlined /> },
   { key: 'connections', icon: <DatabaseOutlined /> },
+  { key: 'knowledge', icon: <BookOutlined /> },
   { key: 'alerts', icon: <BellOutlined /> },
   { key: 'settings', icon: <SettingOutlined /> },
   { key: 'members', icon: <TeamOutlined />, ownerOnly: true }

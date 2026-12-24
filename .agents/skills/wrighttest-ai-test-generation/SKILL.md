@@ -20,15 +20,15 @@ Use the connected WrightTest MCP tools only for project operations and browser e
 
 ## Workflow
 
-1. **Clarify scope.** Confirm the target URL, project, user goal, account/data constraints, and whether the requested actions can have side effects. Use `list_projects` and `get_project` to resolve the project. Stop if the user lacks write access.
-2. **Explore before planning.** Call `browser_start`, then `browser_snapshot`. Use role, label, text, test-id, or stable CSS locators based on observed page evidence. Browser actions must complete successfully before they count as observed. Re-snapshot after material interactions. Close sessions when exploration is complete.
+1. **Clarify scope.** Confirm the target URL, project, user goal, account/data constraints, and whether the requested actions can have side effects. Use `list_projects` and `get_project` to resolve the project. Call `list_project_knowledge` and `get_project_knowledge` to load the project's knowledge base (pass `knowledgeId` or `name` when multiple exist). Match the request against page/feature aliases and use a matching feature template as the baseline; treat its step templates and `globalAssertionRules` as guidance, not proof. Stop if the user lacks write access.
+2. **Explore before planning.** Call `browser_start`, then `browser_snapshot`. Verify knowledge-base selectors and expected states on the live page before relying on them. Use role, label, text, test-id, or stable CSS locators based on observed page evidence. Browser actions must complete successfully before they count as observed. Re-snapshot after material interactions. Close sessions when exploration is complete.
 3. **Write a plan before mutations.** For each proposed Check record:
    - scenario name and goal;
    - observed action sequence;
    - expected result and the page observation that supports it;
    - automation feasibility;
    - risk, required approval, or reason it is not testable.
-   Keep the plan to at most five Checks. Mark unsupported, authenticated, destructive, or unobservable scenarios as not tested instead of guessing.
+   Keep the plan to at most five Checks. Mark unsupported, authenticated, destructive, or unobservable scenarios as not tested instead of guessing. Cite the knowledge-base feature ID when a template was reused.
 4. **Build supported Steps.** Use only the `action` values in `create_check`/`update_check` schema. Reuse locators and successful actions returned by browser tools where applicable. Assertions must describe a state actually observed during exploration, not the presumed effect of a click. Prefer a stable assertion (`assertVisible`, `assertText`, `assertValue`, `assertURL`, `assertTitle`, `assertChecked`, or `assertCount`) that validates the scenario's purpose.
 5. **Create and group.** Create one Check per planned scenario with `create_check`. Confirm each created ID and returned steps. Create a Suite with `create_suite` after its member Checks exist. Do not add unrelated checks to the Suite.
 6. **Execute asynchronously.** Call `run_suite` (or `run_check` for an individual repair), then poll `get_run_status` until every run reaches `PASSED` or `FAILED`. Fetch `get_run_results` for every terminal run. A queued/PENDING/RUNNING result is not a pass.
@@ -38,6 +38,8 @@ Use the connected WrightTest MCP tools only for project operations and browser e
 ## MCP tool mapping
 
 - Discover project scope: `list_projects`, `get_project`.
+- Load knowledge bases: `list_project_knowledge`, `get_project_knowledge`.
+- Reuse a whole template: `create_checks_from_knowledge` (creates checks from feature templates; pass `overwrite` to refresh checks generated earlier from the same feature).
 - Explore the unauthenticated site: `browser_start`, `browser_snapshot`, `browser_navigate`, `browser_fill`, `browser_select`, `browser_click`, `browser_wait`, `browser_screenshot`, `browser_close`.
 - Create and group: `create_check`, `update_check`, `create_suite`, `add_check_to_suite`, `list_checks`, `get_check`, `list_suites`.
 - Execute and diagnose: `run_check`, `run_suite`, `get_run_status`, `get_run_results`.

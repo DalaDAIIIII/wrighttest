@@ -79,7 +79,7 @@ export async function databaseConnectionRoutes(fastify: FastifyInstance) {
     if (!connection) return reply.status(404).send({ error: 'Database connection not found.' });
     try { await requireProjectRole(connection.projectId, userId, ['OWNER', 'EDITOR']); }
     catch (error) { return sendAccessError(reply, error); }
-    const tests = await prisma.test.findMany({ where: { projectId: connection.projectId }, select: { steps: true } });
+    const tests = await prisma.test.findMany({ where: { projectId: connection.projectId, isTrial: false }, select: { steps: true } });
     const inUse = tests.some(({ steps }) => Array.isArray(steps) && steps.some((step) =>
       typeof step === 'object' && step !== null && 'databaseConnectionId' in step && step.databaseConnectionId === connection.id
     ));

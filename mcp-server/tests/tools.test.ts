@@ -30,9 +30,10 @@ async function connectedClient(fetchImpl: typeof fetch) {
 test('MCP initializes and lists project, browser, and safe database metadata tools', async () => {
   const { client, server } = await connectedClient(async () => new Response('[]', { status: 200 }));
   const listed = await client.listTools();
-  assert.equal(listed.tools.length, 32);
+  assert.equal(listed.tools.length, 35);
   assert.deepEqual(new Set(listed.tools.map((tool) => tool.name)), new Set([
     'list_projects', 'get_project', 'create_project', 'update_project',
+    'list_project_knowledge', 'get_project_knowledge', 'create_checks_from_knowledge',
     'list_checks', 'get_check', 'create_check', 'update_check',
     'list_suites', 'create_suite', 'add_check_to_suite',
     'run_check', 'run_suite', 'get_suite_run', 'cancel_suite_run', 'get_run_status', 'get_run_results',
@@ -58,6 +59,36 @@ test('browser MCP calls are forwarded to the authenticated backend and preserve 
   assert.equal(calls[0].method, 'POST');
   assert.equal((calls[0].body as Record<string, unknown>).projectId, 'project-1');
   assert.match(firstText(response), /untrustedPageContent/);
+  await client.close();
+  await server.close();
+});
+
+test('get_project_knowledge resolves a knowledge base by name and returns the built-in sample when none exists', async () => {
+  const requested: string[] = [];
+  const { client, server } = await connectedClient(async (input) => {
+    const path = new URL(String(input)).pathname;
+    requested.push(path);
+    if (path === '/projects/p1/knowledge') {
+      return Response.json({ items: [{ id: 'k1', name: 'ERP' }, { id: 'k2', name: 'CRM' }] });
+    }
+    if (path === '/projects/p1/knowledge/k2') {
+      return Response.json({ id: 'k2', source: { kind: 'project', file: 'database' }, document: { name: 'CRM', pages: [] }, knowledge: { name: 'CRM', pages: [] }, summary: {} });
+    }
+    if (path === '/projects/p2/knowledge') {
+      return Response.json({ items: [] });
+    }
+    if (path === '/projects/p2/knowledge/sample') {
+      return Response.json({ id: null, source: { kind: 'built-in-sample', file: 'knowledge.sample.json' }, document: { name: 'Sample' }, knowledge: { name: 'Sample', pages: [] }, summary: {} });
+    }
+    throw new Error(`unexpected path ${path}`);
+  });
+  const byName = await client.callTool({ name: 'get_project_knowledge', arguments: { projectId: 'p1', name: 'CRM' } });
+  assert.equal(byName.isError, undefined);
+  assert.match(firstText(byName), /"name":"CRM"/);
+  const sample = await client.callTool({ name: 'get_project_knowledge', arguments: { projectId: 'p2' } });
+  assert.equal(sample.isError, undefined);
+  assert.match(firstText(sample), /built-in-sample/);
+  assert.deepEqual(requested, ['/projects/p1/knowledge', '/projects/p1/knowledge/k2', '/projects/p2/knowledge', '/projects/p2/knowledge/sample']);
   await client.close();
   await server.close();
 });

@@ -52,7 +52,10 @@ async function loadRuns(params: {
   const runs = await prisma.testRun.findMany({
     where: {
       startedAt: { gte: since },
-      ...(params.projectIds && params.projectIds.length > 0 ? { test: { projectId: { in: params.projectIds } } } : {})
+      test: {
+        isTrial: false,
+        ...(params.projectIds && params.projectIds.length > 0 ? { projectId: { in: params.projectIds } } : {})
+      }
     },
     select: {
       id: true,
@@ -100,9 +103,10 @@ function buildRunHistoryWhere(params: {
     where.startedAt = { gte: new Date(Date.now() - params.days * 24 * 60 * 60 * 1000) };
   }
 
-  if (params.projectIds) {
-    where.test = { projectId: { in: params.projectIds } };
-  }
+  where.test = {
+    isTrial: false,
+    ...(params.projectIds ? { projectId: { in: params.projectIds } } : {})
+  };
 
   if (params.status !== 'all') {
     where.status = params.status === 'passed' ? 'PASSED' : 'FAILED';
@@ -395,6 +399,7 @@ export async function dashboardRoutes(fastify: FastifyInstance) {
       where: {
         startedAt: { gte: since },
         test: {
+          isTrial: false,
           projectId: {
             in: req.query.projectId
               ? accessibleProjectIds.filter((id) => id === req.query.projectId)

@@ -22,6 +22,7 @@ model Project {
   authStates          ProjectAuthState[]
   databaseConnections DatabaseConnection[]
   variables           ProjectVariable[]
+  knowledgeBases      ProjectKnowledge[]
 }
 
 model User {
@@ -73,6 +74,8 @@ model Test {
   testData                 Json               @default("[]")
   environmentId            String?
   useProjectAuthentication Boolean            @default(true)
+  isTrial                  Boolean            @default(false)
+  knowledgeRef             Json?
   projectId                String
   project                  Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
   environment              Environment?       @relation(fields: [environmentId], references: [id], onDelete: SetNull)
@@ -234,6 +237,38 @@ model ProjectVariable {
 
   @@unique([projectId, name])
   @@index([projectId])
+}
+
+model ProjectKnowledge {
+  id        String   @id @default(cuid())
+  projectId String
+  name      String
+  document  Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  project  Project                   @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  versions ProjectKnowledgeVersion[]
+
+  @@unique([projectId, name])
+  @@index([projectId])
+}
+
+model ProjectKnowledgeVersion {
+  id          String   @id @default(cuid())
+  knowledgeId String
+  projectId   String
+  name        String
+  version     String
+  pages       Int      @default(0)
+  features    Int      @default(0)
+  document    Json
+  createdBy   String?
+  createdAt   DateTime @default(now())
+
+  knowledge ProjectKnowledge @relation(fields: [knowledgeId], references: [id], onDelete: Cascade)
+
+  @@index([knowledgeId, createdAt])
 }
 
 model DatabaseConnection {

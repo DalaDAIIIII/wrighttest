@@ -25,6 +25,7 @@ import { testRoutes } from './routes/tests';
 import { projectAuthRoutes } from './routes/project-auth';
 import { databaseConnectionRoutes } from './routes/database-connections';
 import { projectVariableRoutes } from './routes/project-variables';
+import { knowledgeRoutes } from './routes/knowledge';
 import { localizationRoutes } from './routes/localization';
 import { createBrowserSessionRoutes } from './routes/browser-sessions';
 import { createHash } from 'node:crypto';
@@ -208,6 +209,7 @@ async function start() {
   await fastify.register(environmentRoutes);
   await fastify.register(databaseConnectionRoutes);
   await fastify.register(projectVariableRoutes);
+  await fastify.register(knowledgeRoutes);
   await fastify.register(channelRoutes);
   await fastify.register(exportRoutes);
   await fastify.register(dashboardRoutes);

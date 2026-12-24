@@ -363,6 +363,92 @@ export function registerWrightTestTools(server: McpServer, api: WrightTestApi) {
     catch (error) { return fail(error); }
   });
 
+  server.registerTool('list_project_knowledge', {
+    description: `List knowledge bases in a project with version and summary metadata. Requires ${READ_ROLES}.`,
+    inputSchema: { projectId: z.string().min(1) }
+  }, async ({ projectId }) => {
+    try { return result(await api.request(`/projects/${encodeURIComponent(projectId)}/knowledge`)); }
+    catch (error) { return fail(error); }
+  });
+
+  server.registerTool('get_project_knowledge', {
+    description: `Get one knowledge base with page modules, feature aliases, step templates, and global assertion rules. Pass knowledgeId or name when a project has multiple knowledge bases; returns the built-in sample when the project has none. Requires ${READ_ROLES}.`,
+    inputSchema: {
+      projectId: z.string().min(1),
+      knowledgeId: z.string().min(1).optional(),
+      name: z.string().min(1).optional()
+    }
+  }, async ({ projectId, knowledgeId, name }) => {
+    try {
+      const basePath = `/projects/${encodeURIComponent(projectId)}/knowledge`;
+      if (knowledgeId) {
+        return result(await api.request(`${basePath}/${encodeURIComponent(knowledgeId)}`));
+      }
+      const listed = await api.request<{ items?: Array<{ id: string; name: string }> }>(basePath);
+      const items = Array.isArray(listed.items) ? listed.items : [];
+      if (name) {
+        const match = items.find((item) => item.name === name)
+          ?? items.find((item) => item.name.toLowerCase() === name.toLowerCase());
+        if (!match) {
+          const available = items.map((item) => item.name).join(', ') || 'none';
+          throw new Error(`Knowledge base "${name}" not found. Available knowledge bases: ${available}`);
+        }
+        return result(await api.request(`${basePath}/${encodeURIComponent(match.id)}`));
+      }
+      if (items.length === 0) {
+        return result(await api.request(`${basePath}/sample`));
+      }
+      if (items.length > 1) {
+        const available = items.map((item) => item.name).join(', ');
+        throw new Error(`Multiple knowledge bases exist. Pass knowledgeId or name. Available: ${available}`);
+      }
+      return result(await api.request(`${basePath}/${encodeURIComponent(items[0].id)}`));
+    } catch (error) { return fail(error); }
+  });
+
+  server.registerTool('create_checks_from_knowledge', {
+    description: `Create project checks from knowledge-base feature templates and link them back to their source feature. Invalid templates are skipped; existing checks are only updated when overwrite is true. Requires ${WRITE_ROLES}.`,
+    inputSchema: {
+      projectId: z.string().min(1),
+      knowledgeId: z.string().min(1).optional(),
+      knowledgeName: z.string().min(1).optional(),
+      pageId: z.string().min(1).optional(),
+      featureIds: z.array(z.string().min(1)).optional(),
+      environmentId: z.string().min(1).optional(),
+      overwrite: z.boolean().optional()
+    }
+  }, async ({ projectId, knowledgeId, knowledgeName, ...payload }) => {
+    try {
+      const basePath = `/projects/${encodeURIComponent(projectId)}/knowledge`;
+      let targetId = knowledgeId;
+      if (!targetId) {
+        const listed = await api.request<{ items?: Array<{ id: string; name: string }> }>(basePath);
+        const items = Array.isArray(listed.items) ? listed.items : [];
+        if (items.length === 0) {
+          throw new Error('No knowledge base is saved in this project. Create or import one first.');
+        }
+        if (knowledgeName) {
+          const match = items.find((item) => item.name === knowledgeName)
+            ?? items.find((item) => item.name.toLowerCase() === knowledgeName.toLowerCase());
+          if (!match) {
+            const available = items.map((item) => item.name).join(', ');
+            throw new Error(`Knowledge base "${knowledgeName}" not found. Available knowledge bases: ${available}`);
+          }
+          targetId = match.id;
+        } else if (items.length > 1) {
+          const available = items.map((item) => item.name).join(', ');
+          throw new Error(`Multiple knowledge bases exist. Pass knowledgeId or knowledgeName. Available: ${available}`);
+        } else {
+          targetId = items[0].id;
+        }
+      }
+      return result(await api.request(`${basePath}/${encodeURIComponent(targetId)}/materialize`, {
+        method: 'POST',
+        body: jsonBody(payload)
+      }));
+    } catch (error) { return fail(error); }
+  });
+
   server.registerTool('list_checks', {
     description: `List checks in a project. Requires ${READ_ROLES}.`,
     inputSchema: { projectId: z.string().min(1) }

@@ -59,7 +59,7 @@ export async function webhookRoutes(fastify: FastifyInstance) {
       await enqueueTestRun({ id: run.id, testId, environmentId });
       jobs.push({ testRunId: run.id, testId });
     } else if (projectId) {
-      const tests = await prisma.test.findMany({ where: { projectId } });
+      const tests = await prisma.test.findMany({ where: { projectId, isTrial: false } });
       if (tests.length === 0) {
         return reply.status(404).send({ error: 'No tests found for project' });
       }

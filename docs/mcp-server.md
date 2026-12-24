@@ -1,6 +1,6 @@
 # WrightTest MCP Server
 
-The local MCP server exposes WrightTest projects, checks, suites, runs, results, project variables, safe database-connection metadata, and safe browser exploration to a connected AI client. It uses the existing authenticated HTTP API; it does not connect directly to WrightTest's PostgreSQL database or implement check execution itself. The server supports **stdio only** and does not add a public MCP endpoint. The registry contains 32 tools: 23 core project/check/suite/run/variable/database-metadata tools and nine browser-session tools. AI-assisted generation uses bounded client workflows without embedding an LLM in WrightTest.
+The local MCP server exposes WrightTest projects, knowledge bases, checks, suites, runs, results, project variables, safe database-connection metadata, and safe browser exploration to a connected AI client. It uses the existing authenticated HTTP API; it does not connect directly to WrightTest's PostgreSQL database or implement check execution itself. The server supports **stdio only** and does not add a public MCP endpoint. The registry contains 34 tools: 25 core project/knowledge/check/suite/run/variable/database-metadata tools and nine browser-session tools. AI-assisted generation uses bounded client workflows without embedding an LLM in WrightTest.
 
 ## Tool and API map
 
@@ -10,6 +10,9 @@ The local MCP server exposes WrightTest projects, checks, suites, runs, results,
 | `get_project` | `GET /projects/:id` | Owner, Editor, Viewer |
 | `create_project` | `POST /projects` | System administrator only |
 | `update_project` | `PATCH /projects/:id` | Owner only |
+| `list_project_knowledge` | `GET /projects/:projectId/knowledge` | Owner, Editor, Viewer |
+| `get_project_knowledge` | `GET /projects/:projectId/knowledge`, then `GET /projects/:projectId/knowledge/:knowledgeId` (or `/knowledge/sample`) | Owner, Editor, Viewer |
+| `create_checks_from_knowledge` | `POST /projects/:projectId/knowledge/:knowledgeId/materialize` | Owner, Editor |
 | `list_project_variables` | `GET /projects/:projectId/variables` | Owner, Editor, Viewer; values follow the API's secret-redaction policy |
 | `create_project_variable` | `POST /projects/:projectId/variables` | Owner, Editor for non-secret values; Owner for secret values |
 | `update_project_variable` | `PATCH /variables/:id` | Owner, Editor for non-secret values; Owner for secret values |
@@ -75,7 +78,7 @@ WRIGHTTEST_URL = "http://localhost:3000"
 WRIGHTTEST_NODE_PATH = "/absolute/path/to/node-20-or-newer/bin/node"
 ```
 
-Store the token once in macOS Keychain with service `wrighttest-mcp` and account equal to the macOS user name. `WRIGHTTEST_NODE_PATH` is needed when Codex is launched from a desktop app that does not inherit the shell's Node.js PATH. Restart/reload Codex or run a new Codex CLI session after changing MCP configuration, then confirm the `wrighttest` server exposes 32 tools.
+Store the token once in macOS Keychain with service `wrighttest-mcp` and account equal to the macOS user name. `WRIGHTTEST_NODE_PATH` is needed when Codex is launched from a desktop app that does not inherit the shell's Node.js PATH. Restart/reload Codex or run a new Codex CLI session after changing MCP configuration, then confirm the `wrighttest` server exposes 34 tools.
 
 ## Connect Claude Desktop
 
@@ -104,13 +107,14 @@ After Codex shows the WrightTest MCP tools, ask it to use those tools explicitly
 
 > Use only the WrightTest MCP tools. List my projects and help me select an existing project. Inspect the public URL I provide, then propose up to four separate Checks with the observed actions and evidence for each expected result. Do not create anything until I approve the plan. After approval, create the Checks and a Suite, run it, poll every run until terminal, and report the step-level results. If a Check fails, inspect its error and artifacts, repair only a confirmed test defect, and retry no more than twice. Do not weaken assertions to make a run pass.
 
-Expected generation flow: `list_projects`/`get_project` → `browser_start`/`browser_snapshot` and observed actions → user-reviewed plan → `create_check` → `create_suite` → `run_suite` → `get_run_status`/`get_run_results` → optional evidence-based `update_check` and bounded rerun. No direct HTTP requests are needed from the AI client; project creation remains restricted to a system administrator.
+Expected generation flow: `list_projects`/`get_project` → `list_project_knowledge`/`get_project_knowledge` → `browser_start`/`browser_snapshot` and observed actions (verify any knowledge-base template on the live page) → user-reviewed plan → `create_check` → `create_suite` → `run_suite` → `get_run_status`/`get_run_results` → optional evidence-based `update_check` and bounded rerun. No direct HTTP requests are needed from the AI client; project creation remains restricted to a system administrator.
 
 ## Complete tool registry
 
 The registered tools are:
 
 - Projects: `list_projects`, `get_project`, `create_project`, `update_project`.
+- Knowledge bases: `list_project_knowledge`, `get_project_knowledge` (supports multiple knowledge bases per project by `knowledgeId` or `name`), `create_checks_from_knowledge` (turns feature templates into linked project checks).
 - Project variables: `list_project_variables`, `create_project_variable`, `update_project_variable`, `delete_project_variable`.
 - Checks: `list_checks`, `get_check`, `create_check`, `update_check`.
 - Suites and Suite Runs: `list_suites`, `create_suite`, `add_check_to_suite`, `run_suite`, `get_suite_run`, `cancel_suite_run`.
