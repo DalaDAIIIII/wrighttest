@@ -390,7 +390,7 @@ The built-in English and Russian catalogs are checked by `npm run i18n:check`. E
 
 WrightTest includes a local stdio MCP server for compatible AI clients. It delegates project, check, suite, run, and safe browser-exploration operations to the existing backend API, preserves project roles, and uses isolated unauthenticated browser sessions. An external AI client can follow the documented generation workflow to plan evidence-backed Checks, run a Suite, and diagnose or repair confirmed test defects. Remote MCP transport and an embedded LLM are not included.
 
-See the [WrightTest MCP overview](https://wrighttest.com/mcp/), [MCP Server setup and tool reference](./docs/mcp-server.md) for API token creation, Codex and Claude Desktop configuration, all 34 tools, permissions, browser safety constraints, and local tests, and the [AI-Assisted Test Generation guide](./docs/ai-test-generation.md) for planning, execution, bounded repair, and honest reporting.
+See the [WrightTest MCP overview](https://wrighttest.com/mcp/), [MCP Server setup and tool reference](./docs/mcp-server.md) for API token creation, Codex and Claude Desktop configuration, all 38 tools, permissions, browser safety constraints, and local tests, and the [AI-Assisted Test Generation guide](./docs/ai-test-generation.md) for planning, execution, bounded repair, and honest reporting.
 
 ## 🖥 Devices
 

@@ -22,6 +22,10 @@ import {
   startKnowledgeBatchTrialRun,
   startKnowledgeTrialRun
 } from '../services/knowledge';
+import {
+  getKnowledgeRecheckStatus,
+  startKnowledgeRecheck
+} from '../services/knowledge-recheck';
 import { getAuthUser, getProjectAccessStatusCode, requireProjectRole } from '../utils/project-access';
 
 function errorStatus(error: unknown) {
@@ -85,6 +89,40 @@ export async function knowledgeRoutes(fastify: FastifyInstance) {
     }
   });
 
+  fastify.post<{
+    Params: { projectId: string; knowledgeId: string };
+    Body: { environmentId?: unknown };
+  }>('/projects/:projectId/knowledge/:knowledgeId/recheck', async (req, reply) => {
+    try {
+      const { userId } = getAuthUser(req);
+      await requireProjectRole(req.params.projectId, userId, ['OWNER', 'EDITOR']);
+      return reply.status(202).send(
+        await startKnowledgeRecheck(req.params.projectId, req.params.knowledgeId, req.body ?? {})
+      );
+    } catch (error) {
+      return reply.status(errorStatus(error)).send({ error: errorMessage(error) });
+    }
+  });
+
+  fastify.get<{ Params: { projectId: string; knowledgeId: string; jobId: string } }>(
+    '/projects/:projectId/knowledge/:knowledgeId/recheck/:jobId',
+    async (req, reply) => {
+      try {
+        const { userId } = getAuthUser(req);
+        await requireProjectRole(req.params.projectId, userId, ['OWNER', 'EDITOR', 'VIEWER']);
+        const status = await getKnowledgeRecheckStatus(
+          req.params.projectId,
+          req.params.knowledgeId,
+          req.params.jobId
+        );
+        if (!status) return reply.status(404).send({ error: 'Recheck job not found' });
+        return status;
+      } catch (error) {
+        return reply.status(errorStatus(error)).send({ error: errorMessage(error) });
+      }
+    }
+  );
+
   fastify.get<{ Params: { projectId: string; knowledgeId: string } }>(
     '/projects/:projectId/knowledge/:knowledgeId/checks',
     async (req, reply) => {
@@ -100,7 +138,7 @@ export async function knowledgeRoutes(fastify: FastifyInstance) {
 
   fastify.post<{
     Params: { projectId: string; knowledgeId: string };
-    Body: { pageId?: unknown; featureIds?: unknown; environmentId?: unknown; overwrite?: unknown };
+    Body: { pageId?: unknown; featureIds?: unknown; environmentId?: unknown; overwrite?: unknown; verify?: unknown };
   }>('/projects/:projectId/knowledge/:knowledgeId/materialize', async (req, reply) => {
     try {
       const { userId } = getAuthUser(req);

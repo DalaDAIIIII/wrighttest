@@ -272,6 +272,10 @@ export default function StepEditor({ steps, onChange, readOnly = false, validati
         const stepLabel = humanizeStepAction(step.action, t);
         const isCollapsed = collapsedSteps.has(index);
         const isInvalid = isHardInvalid || validation?.status === 'ambiguous';
+        const suggestedSelector =
+          validation && (validation.status === 'not_found' || validation.status === 'ambiguous')
+            ? validation.suggestion
+            : undefined;
         const stepSummary = step.action === 'httpRequest'
           ? [step.http?.method, step.http?.url ? safeHttpUrl(step.http.url) : t('http.urlRequired'), step.http?.assertions?.length ? t('http.assertionCount', { count: step.http.assertions.length }) : undefined, step.http?.capture?.length ? t('http.captureCount', { count: step.http.capture.length }) : undefined].filter(Boolean).join(' · ')
           : step.action === 'executeSql' || step.action === 'assertDatabaseResult'
@@ -930,6 +934,21 @@ export default function StepEditor({ steps, onChange, readOnly = false, validati
                 </div>
               )}
             </div>}
+            {suggestedSelector ? (
+              <div style={{ marginTop: 12 }}>
+                <Space wrap size={8}>
+                  <Text type="secondary">{t('step.validation.suggestedSelector')}</Text>
+                  <Text code>{suggestedSelector}</Text>
+                  <Button
+                    size="small"
+                    disabled={readOnly}
+                    onClick={() => updateStep(index, { selector: suggestedSelector })}
+                  >
+                    {t('step.validation.applySuggestion')}
+                  </Button>
+                </Space>
+              </div>
+            ) : null}
           </Card>
         );
       })}

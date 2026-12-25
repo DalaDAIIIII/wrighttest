@@ -95,9 +95,31 @@ export interface ValidationReport {
   traceViewerUrl?: string;
 }
 
+export type AutoRepairOutcomeStatus =
+  | 'repaired'
+  | 'already_passed'
+  | 'busy'
+  | 'test_not_found'
+  | 'no_suggestion'
+  | 'validation_failed'
+  | 'max_attempts_reached'
+  | 'likely_product_defect'
+  | 'data_case_required';
+
+export interface AutoRepairOutcome {
+  status: AutoRepairOutcomeStatus;
+  testId: string;
+  testRunId?: string;
+  attempts?: number;
+  repairedSteps?: number[];
+  detail?: string;
+}
+
 export interface Project {
   id: string;
   name: string;
+  defaultEnvironmentId?: string | null;
+  autoRepairOnFailure?: boolean;
   createdAt: string;
   _count?: { tests: number };
 }
@@ -253,6 +275,7 @@ export interface DashboardIssue {
   latestFailedAt: string;
   latestRunStatus: RunStatus;
   errorSummary: string | null;
+  failureKind: 'not_found' | 'ambiguous' | 'action_failed' | 'other';
   environmentId: string | null;
   passedRuns: number;
   failedRuns: number;
@@ -451,10 +474,23 @@ export interface Test {
   useProjectAuthentication: boolean;
   isTrial?: boolean;
   steps: Step[];
+  stepsRevision?: number;
   testData: TestDataCase[];
   projectId: string;
   createdAt: string;
   _count?: { runs: number };
+}
+
+export type StepRevisionSource = 'manual' | 'auto_repair' | 'knowledge_verify' | 'knowledge_materialize' | 'rollback';
+
+export interface StepRevision {
+  id: string;
+  revision: number;
+  source: StepRevisionSource;
+  createdAt: string;
+  stepCount: number;
+  steps: Step[];
+  isCurrent: boolean;
 }
 
 export interface TestRun {
@@ -482,6 +518,8 @@ export interface TestRun {
   totalSteps?: number | null;
   testId: string;
   environmentId?: string | null;
+  repairOfRunId?: string | null;
+  autoRepairCount?: number;
   stepResults?: Array<{
     index: number;
     action: StepAction;
@@ -490,6 +528,7 @@ export interface TestRun {
     durationMs: number;
     screenshot?: string | null;
     error?: string | null;
+    failureKind?: 'not_found' | 'ambiguous' | 'action_failed' | 'other';
     generated?: { variableName: string; generator: string; secret: boolean; value?: string | number | boolean };
     captured?: { variableName: string; source: string; type: string; secret: boolean; createdByStep: number; value?: string | number | boolean | null | Record<string, unknown> | unknown[] };
     database?: {
@@ -680,6 +719,30 @@ export interface KnowledgeCheckSummary {
   } | null;
 }
 
+export interface KnowledgeVerificationIssue {
+  index: number;
+  status: StepValidationResult['status'];
+  selector?: string;
+  suggestion?: string;
+  error?: string;
+}
+
+export interface KnowledgeCheckVerification {
+  status: 'valid' | 'repaired' | 'issues' | 'unverified' | 'failed';
+  valid: boolean;
+  repairedSteps?: number[];
+  issues?: KnowledgeVerificationIssue[];
+  detail?: string;
+}
+
+export interface KnowledgeMaterializeVerificationSummary {
+  valid: number;
+  repaired: number;
+  issues: number;
+  unverified: number;
+  failed: number;
+}
+
 export interface KnowledgeMaterializeItem {
   pageId: string;
   pageName: string;
@@ -688,11 +751,13 @@ export interface KnowledgeMaterializeItem {
   testId: string | null;
   status: 'created' | 'updated' | 'skipped';
   issues?: KnowledgeIssue[];
+  verification?: KnowledgeCheckVerification;
 }
 
 export interface KnowledgeMaterializeResult {
   items: KnowledgeMaterializeItem[];
   summary: { created: number; updated: number; skipped: number };
+  verification?: KnowledgeMaterializeVerificationSummary;
 }
 
 export interface KnowledgeBatchTrialItem {

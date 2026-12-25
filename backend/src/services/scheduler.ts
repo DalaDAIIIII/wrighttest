@@ -3,6 +3,7 @@ import type { Schedule } from '@prisma/client';
 import prisma from '../prisma';
 import { enqueueTestRun } from '../queue/batch-sequencer';
 import { DATA_DRIVEN_CASE_REQUIRED_ERROR, hasTestDataCases } from '../utils/test-data';
+import { resolveEffectiveRunEnvironmentId } from '../utils/run-environment';
 import { createSuiteRun } from './suite-runner';
 
 class SchedulerService {
@@ -31,13 +32,18 @@ class SchedulerService {
           const testId = schedule.testId;
           const test = await prisma.test.findUnique({ where: { id: testId } });
           if (test) {
+            const environmentId = await resolveEffectiveRunEnvironmentId({
+              projectId: test.projectId,
+              requestedEnvironmentId: schedule.environmentId,
+              testEnvironmentId: test.environmentId
+            });
 
             if (hasTestDataCases(test.testData)) {
               await prisma.testRun.create({
                 data: {
                   testId,
                   status: 'FAILED',
-                  environmentId: schedule.environmentId ?? undefined,
+                  environmentId,
                   scheduleId: schedule.id,
                   finishedAt: new Date(),
                   durationMs: 0,
@@ -50,12 +56,12 @@ class SchedulerService {
                 data: {
                   testId,
                   status: 'PENDING',
-                  environmentId: schedule.environmentId ?? undefined,
+                  environmentId,
                   scheduleId: schedule.id
                 }
               });
 
-              await enqueueTestRun({ id: run.id, testId, environmentId: schedule.environmentId ?? undefined });
+              await enqueueTestRun({ id: run.id, testId, environmentId: environmentId ?? undefined });
               queued = 1;
             }
           }

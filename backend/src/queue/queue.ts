@@ -20,3 +20,29 @@ export const testQueue = new Queue<TestJobData>('test-runs', {
   connection: redis,
   prefix: testQueuePrefix
 });
+
+export interface AutoRepairJobData {
+  testId: string;
+  runId: string;
+  environmentId?: string | null;
+}
+
+// Repair work runs outside the test queue: the validation it performs must never delay the checks behind it.
+export const autoRepairQueue = new Queue<AutoRepairJobData>('auto-repairs', {
+  connection: redis,
+  prefix: testQueuePrefix
+});
+
+export interface KnowledgeRecheckJobData {
+  projectId: string;
+  knowledgeId: string;
+  environmentId?: string | null;
+  testIds: string[];
+}
+
+// Rechecking every materialized check of a knowledge base runs browser validations, so it also stays
+// off the request thread and off the test queue.
+export const knowledgeVerificationQueue = new Queue<KnowledgeRecheckJobData>('knowledge-verifications', {
+  connection: redis,
+  prefix: testQueuePrefix
+});

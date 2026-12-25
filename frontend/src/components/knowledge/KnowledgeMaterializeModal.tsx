@@ -36,6 +36,7 @@ export default function KnowledgeMaterializeModal({
   const [selected, setSelected] = useState<string[]>([]);
   const [environmentId, setEnvironmentId] = useState<string | undefined>(defaultEnvironmentId);
   const [overwrite, setOverwrite] = useState(false);
+  const [verify, setVerify] = useState(true);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<KnowledgeMaterializeResult | null>(null);
@@ -47,6 +48,7 @@ export default function KnowledgeMaterializeModal({
     setSelected(preset.length > 0 ? preset : [...valid]);
     setEnvironmentId(defaultEnvironmentId);
     setOverwrite(false);
+    setVerify(true);
     setSubmitting(false);
     setError(null);
     setResult(null);
@@ -70,7 +72,8 @@ export default function KnowledgeMaterializeModal({
         pageId: page.id,
         featureIds: selected,
         ...(environmentId ? { environmentId } : {}),
-        overwrite
+        overwrite,
+        verify
       });
       setResult(response);
       onCompleted();
@@ -118,6 +121,19 @@ export default function KnowledgeMaterializeModal({
                 skipped: result.summary.skipped
               })}
             />
+            {result.verification ? (
+              <Alert
+                type={result.verification.failed + result.verification.issues > 0 ? 'warning' : 'info'}
+                showIcon
+                message={t('knowledge.generateVerifySummary', {
+                  valid: result.verification.valid,
+                  repaired: result.verification.repaired,
+                  issues: result.verification.issues,
+                  unverified: result.verification.unverified,
+                  failed: result.verification.failed
+                })}
+              />
+            ) : null}
             <div className="wt-knowledge-materialize-result">
               {result.items.map((item) => (
                 <div key={`${item.pageId}/${item.featureId}`} className="wt-knowledge-materialize-row">
@@ -132,11 +148,51 @@ export default function KnowledgeMaterializeModal({
                             : 'knowledge.generateStatusSkipped'
                       )}
                     </Tag>
+                    {item.verification ? (
+                      <Tag
+                        color={
+                          item.verification.status === 'valid'
+                            ? 'green'
+                            : item.verification.status === 'repaired'
+                              ? 'blue'
+                              : item.verification.status === 'issues'
+                                ? 'orange'
+                                : item.verification.status === 'failed'
+                                  ? 'red'
+                                  : 'default'
+                        }
+                      >
+                        {t(
+                          item.verification.status === 'valid'
+                            ? 'knowledge.verifyStatusValid'
+                            : item.verification.status === 'repaired'
+                              ? 'knowledge.verifyStatusRepaired'
+                              : item.verification.status === 'issues'
+                                ? 'knowledge.verifyStatusIssues'
+                                : item.verification.status === 'failed'
+                                  ? 'knowledge.verifyStatusFailed'
+                                  : 'knowledge.verifyStatusUnverified'
+                        )}
+                      </Tag>
+                    ) : null}
                   </Space>
                   {item.status === 'skipped' && item.issues?.length ? (
                     <Text type="secondary">
                       {item.issues.map((issue) => t(`knowledge.issue.${issue.code}`, { defaultValue: issue.code })).join(' · ')}
                     </Text>
+                  ) : null}
+                  {item.verification?.repairedSteps?.length ? (
+                    <Text type="secondary">
+                      {t('knowledge.verifyRepairedSteps', { count: item.verification.repairedSteps.length })}
+                    </Text>
+                  ) : null}
+                  {item.verification?.issues?.length ? (
+                    <Text type="secondary">
+                      {t('knowledge.verifyIssuesCount', { count: item.verification.issues.length })}
+                    </Text>
+                  ) : null}
+                  {item.verification?.status === 'repaired' && !item.verification.valid ? (
+                    <Text type="warning">{t('knowledge.verifyRepairedUnconfirmed')}</Text>
                   ) : null}
                   {item.testId && item.status !== 'skipped' ? (
                     <Button type="link" size="small" onClick={() => onOpenCheck(item.testId as string)}>
@@ -183,6 +239,13 @@ export default function KnowledgeMaterializeModal({
               <Checkbox checked={overwrite} onChange={(event) => setOverwrite(event.target.checked)}>
                 {t('knowledge.generateOverwriteHint')}
               </Checkbox>
+            </div>
+
+            <div className="wt-knowledge-field">
+              <Checkbox checked={verify} onChange={(event) => setVerify(event.target.checked)}>
+                {t('knowledge.generateVerify')}
+              </Checkbox>
+              <Text type="secondary">{t('knowledge.generateVerifyHint')}</Text>
             </div>
 
             <Alert type="info" showIcon message={t('knowledge.generateHint')} />

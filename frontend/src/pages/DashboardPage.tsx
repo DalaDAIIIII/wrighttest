@@ -264,6 +264,11 @@ export default function DashboardPage() {
                           render: (_: unknown, row: DashboardIssue) => (
                             <Space direction="vertical" size={0}>
                               <Text>{row.errorSummary ?? t('dashboard.latestRunFailed')}</Text>
+                              {row.failureKind === 'action_failed' ? (
+                                <Tooltip title={t('dashboard.likelyProductDefectHint')}>
+                                  <Tag color="red" style={{ marginInlineEnd: 0 }}>{t('dashboard.likelyProductDefect')}</Tag>
+                                </Tooltip>
+                              ) : null}
                               <Text type="secondary" style={{ fontSize: 12 }}>
                                 {formatRelativeTime(row.latestRunAt, t)}
                               </Text>

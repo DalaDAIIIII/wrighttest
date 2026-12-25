@@ -18,6 +18,30 @@
   - 新增 Prisma 迁移：项目知识库、知识库检查与版本、试跑检查标记。
 - Updated the MCP server reference, the AI-assisted test generation guide, and README for the knowledge-base workflow and the new tool count.
   - 更新 MCP 服务参考、AI 辅助测试生成指南与 README，补充知识库流程说明与新工具数量。
+- Added automatic locator repair for a failed Check: only locator-shaped failures with a distinct unique suggestion are rewritten, the repair chain is recorded on the new run, and the Check reruns until two attempts are used; assertion, data-driven and resolved-element failures are reported instead of rewritten.
+  - 新增失败检查的自动定位修复：仅当失败属于定位类且存在不同的唯一建议时才改写选择器，修复链路记录在新运行上，并重跑检查、最多两次；断言失败、数据驱动未选择用例、元素已定位却操作失败的情况只报告不改写。
+- Added automatic repair after a failure: a plain Check that lost its locator is queued to a background worker instead of waiting for someone to press Repair, and can be switched off per project with the new "Repair locators automatically after a failure" setting; Suite children, batch children and authentication refreshes stay manual.
+  - 新增失败后自动修复：普通检查因定位失效失败时，会自动排队到后台 worker 处理，无需人工点击修复；可在项目设置中用「失败后自动修复定位器」开关关闭；Suite 子项、批量子项与认证刷新仍保持手动。
+- Added a per-step failure classification (`not_found`, `ambiguous`, `action_failed`, `other`) to run results so a broken locator can be told apart from a probable product defect.
+  - 新增逐步骤失败分类（`not_found`、`ambiguous`、`action_failed`、`other`）并写入运行结果，用于区分定位器失效与疑似产品缺陷。
+- Improved failure notifications with a suspected-cause line, and flagged Checks that failed on a resolved element as a likely product defect on the overview.
+  - 失败通知新增「疑似原因」说明行；概览页对「元素已定位但操作失败」的检查标记为疑似产品缺陷。
+- Added a project default environment: runs, validation, schedules, webhooks, Suite Runs and knowledge trials resolve the environment from the request, then the Check, then the project default, and validation interpolates project and environment variables into entry URLs, selectors, values and expected text.
+  - 新增项目默认环境：运行、校验、定时任务、Webhook、Suite 运行与知识库试跑按「请求环境 → 检查自身环境 → 项目默认环境」解析；校验期会用项目变量与环境变量对入口 URL、选择器、值与期望值做插值。
+- Added step revision history: every steps rewrite (manual save, automatic repair, knowledge verification, knowledge template overwrite, rollback) is stored as a revision with its source, the editor History drawer can restore one, a restore is itself recorded as a new rollback revision, and the newest 20 revisions are kept per Check.
+  - 新增步骤修订历史：手动保存、自动修复、知识库校验修复、知识库模板覆盖与回退都会按来源记录为修订；编辑器历史抽屉可回退某个修订，回退本身也会记录为新的回退修订；每个检查保留最近 20 条。
+- Added inline selector suggestions in the Check editor: a failing step shows its suggested selector with an Apply action instead of only being rewritten silently on save.
+  - 编辑器内联展示选择器建议：失败步骤直接显示建议选择器并提供「应用建议」操作，不再只在保存时静默改写。
+- Added background rechecks for generated knowledge Checks: the knowledge drawer queues a job that validates every generated Check, writes back working locator suggestions, confirms each rewrite with a second run, and reports progress plus a per-status summary.
+  - 新增知识库用例后台复查：可在知识库抽屉中发起任务，逐个校验已生成用例、回写有效的定位器建议并用二次运行确认，同时显示进度与按状态汇总的结果。
+- Added the `auto_repair_check` MCP tool and aligned Suite environment resolution with single-Check resolution, expanding the local stdio server to 36 tools.
+  - 新增 `auto_repair_check` MCP 工具，并统一 Suite 与单检查的环境解析规则，本地 stdio 服务工具总数扩展至 36 个。
+- Added `analyze_requirement`, a read-only tool that matches requirement text against page and feature aliases and reports the matched templates, the check already generated from each feature, and the requirement fragments no template covers, plus `generate_checks_from_requirement`, which materializes up to five matched Checks, can verify them immediately, and can group them into a Suite without creating anything when nothing matches; the local stdio server now exposes 38 tools.
+  - 新增只读工具 `analyze_requirement`，按字面把需求文本与页面/功能别名匹配，输出命中的模板、每个功能已生成的检查，以及没有模板覆盖的需求片段；新增 `generate_checks_from_requirement`，在其结果上物化最多 5 个检查、可选立即校验、可选归入 Suite，未命中任何模板时不创建记录；本地 stdio 服务工具总数扩展至 38 个。
+- Added Prisma migrations for step revisions and the project automatic-repair setting.
+  - 新增 Prisma 迁移：步骤修订记录与项目自动修复开关。
+- Updated the user guide for automatic locator repair, knowledge rechecks and step history, and updated the MCP reference, the AI-assisted generation guide, the skill workflow and README for the requirement-analysis tools.
+  - 更新用户指南，补充自动定位修复、知识库复查与步骤历史说明；同步更新 MCP 参考、AI 辅助生成指南、技能工作流与 README，补充需求分析工具说明。
 
 ## 0.4.0 - 2026-11-09
 

@@ -466,11 +466,13 @@ function scopedVariants(selector) {
   return scopes.map((scope) => `${scope} ${baseSelector}`);
 }
 
+function interpolateText(value, variables) {
+  if (typeof value !== 'string') return value;
+  return value.replace(/\{\{([^}]+)\}\}/g, (_, key) => variables[key.trim()] ?? `{{${key}}}`);
+}
+
 function interpolateStep(step, variables) {
-  const interpolate = (value) => {
-    if (typeof value !== 'string') return value;
-    return value.replace(/\{\{([^}]+)\}\}/g, (_, key) => variables[key.trim()] ?? `{{${key}}}`);
-  };
+  const interpolate = (value) => interpolateText(value, variables);
 
   return {
     ...step,
@@ -512,9 +514,10 @@ async function performValidationAction(page, step, selector) {
   }
 }
 
-async function validateSteps(url, steps, device, storageState) {
+async function validateSteps(url, steps, device, storageState, variables = {}) {
   const results = [];
-  const canNavigateInitialUrl = !hasUnresolvedVariables(url);
+  const resolvedUrl = interpolateText(url, variables);
+  const canNavigateInitialUrl = !hasUnresolvedVariables(resolvedUrl);
   let pageKnown = canNavigateInitialUrl;
 
   const browser = await chromium.launch({ headless: true });
@@ -526,11 +529,11 @@ async function validateSteps(url, steps, device, storageState) {
 
   try {
     if (canNavigateInitialUrl) {
-      await page.goto(resolveBrowserUrl(url), { waitUntil: 'domcontentloaded', timeout: 15000 });
+      await page.goto(resolveBrowserUrl(resolvedUrl), { waitUntil: 'domcontentloaded', timeout: 15000 });
     }
 
     for (const [index, step] of steps.entries()) {
-      const normalizedStep = interpolateStep(step, {});
+      const normalizedStep = interpolateStep(step, variables);
 
       if (step.action === 'goto') {
         if (!normalizedStep.value || hasUnresolvedVariables(normalizedStep.value)) {
@@ -551,7 +554,7 @@ async function validateSteps(url, steps, device, storageState) {
       }
 
       if (step.action === 'assertURL' || step.action === 'assertTitle') {
-        if (step.expected && hasUnresolvedVariables(step.expected)) {
+        if (normalizedStep.expected && hasUnresolvedVariables(normalizedStep.expected)) {
           results.push({ index, status: 'skipped', selector: step.selector });
           continue;
         }
@@ -575,24 +578,24 @@ async function validateSteps(url, steps, device, storageState) {
       }
 
       if (step.action === 'assertCount') {
-        if (!step.expected || hasUnresolvedVariables(step.expected)) {
-          results.push({ index, status: 'skipped', selector: step.selector });
+        if (!normalizedStep.expected || hasUnresolvedVariables(normalizedStep.expected)) {
+          results.push({ index, status: 'skipped', selector: normalizedStep.selector });
           continue;
         }
 
-        const expectedCount = Number(step.expected);
+        const expectedCount = Number(normalizedStep.expected);
         if (!Number.isInteger(expectedCount) || expectedCount < 0) {
           results.push({
             index,
             status: 'not_found',
-            selector: step.selector,
+            selector: normalizedStep.selector,
             resolvedCount: 0,
             error: 'assertCount requires a numeric expected value'
           });
           continue;
         }
 
-        if (!step.selector) {
+        if (!normalizedStep.selector) {
           results.push({
             index,
             status: 'not_found',
@@ -603,12 +606,12 @@ async function validateSteps(url, steps, device, storageState) {
 
         let locator;
         try {
-          locator = resolveLocator(page, step.selector);
+          locator = resolveLocator(page, normalizedStep.selector);
         } catch (error) {
           results.push({
             index,
             status: 'action_failed',
-            selector: step.selector,
+            selector: normalizedStep.selector,
             resolvedCount: 0,
             error: summarizePlaywrightError(error)
           });
@@ -623,12 +626,12 @@ async function validateSteps(url, steps, device, storageState) {
         }
 
         if (count === expectedCount) {
-          results.push({ index, status: 'ok', selector: step.selector, resolvedCount: count });
+          results.push({ index, status: 'ok', selector: normalizedStep.selector, resolvedCount: count });
         } else {
           results.push({
             index,
             status: count > expectedCount ? 'ambiguous' : 'not_found',
-            selector: step.selector,
+            selector: normalizedStep.selector,
             resolvedCount: count,
             error: `Expected ${expectedCount} elements, found ${count}`
           });
@@ -650,35 +653,37 @@ async function validateSteps(url, steps, device, storageState) {
         continue;
       }
 
-      if (!step.selector) {
+      if (!normalizedStep.selector) {
         results.push({ index, status: 'skipped' });
         continue;
       }
 
-      if (hasUnresolvedVariables(step.selector)) {
-        results.push({ index, status: 'skipped', selector: step.selector });
+      const selector = normalizedStep.selector;
+
+      if (hasUnresolvedVariables(selector)) {
+        results.push({ index, status: 'skipped', selector });
         continue;
       }
 
       const candidates = dedupe([
-        step.selector,
+        selector,
         ...(step.selectorCandidates ?? []),
-        ...deriveSelectorCandidates(step.selector)
+        ...deriveSelectorCandidates(selector)
       ]);
-      const scopedSuggestions = scopedVariants(step.selector);
+      const scopedSuggestions = scopedVariants(selector);
       const counts = new Map();
 
       counts.set(
-        step.selector,
+        selector,
         await waitForUniqueSelector(
           page,
-          step.selector,
+          selector,
           storageState ? AUTHENTICATED_SELECTOR_WAIT_MS : PRIMARY_SELECTOR_WAIT_MS
         )
       );
 
       for (const candidate of dedupe([...candidates, ...scopedSuggestions])) {
-        if (candidate === step.selector) continue;
+        if (candidate === selector) continue;
         try {
           counts.set(candidate, await resolveLocator(page, candidate).count());
         } catch {
@@ -686,20 +691,20 @@ async function validateSteps(url, steps, device, storageState) {
         }
       }
 
-      const count = counts.get(step.selector) ?? 0;
+      const count = counts.get(selector) ?? 0;
       const hrefCandidate = candidates.find((candidate) => candidate.includes('[href='));
       const uniqueCandidate = candidates.find((candidate) => counts.get(candidate) === 1);
-      const selectedCandidate = uniqueCandidate || step.selector;
+      const selectedCandidate = uniqueCandidate || selector;
 
       if (count === 1) {
         try {
           await performValidationAction(page, normalizedStep, selectedCandidate);
-          results.push({ index, status: 'ok', selector: step.selector, resolvedCount: count });
+          results.push({ index, status: 'ok', selector, resolvedCount: count });
         } catch (error) {
           results.push({
             index,
             status: 'action_failed',
-            selector: step.selector,
+            selector,
             resolvedCount: count,
             error: summarizePlaywrightError(error)
           });
@@ -770,18 +775,18 @@ async function validateSteps(url, steps, device, storageState) {
         results.push({
           index,
           status: 'ambiguous',
-          selector: step.selector,
+          selector,
           resolvedCount: count,
-          suggestion: uniqueCandidate ?? candidates[0] ?? step.selector,
+          suggestion: uniqueCandidate ?? candidates[0] ?? selector,
           error: `Found ${count} matching elements`
         });
       } else {
         results.push({
           index,
           status: 'not_found',
-          selector: step.selector,
+          selector,
           resolvedCount: 0,
-          suggestion: candidates[0] ?? step.selector,
+          suggestion: candidates[0] ?? selector,
           error: 'No matching element found'
         });
       }
@@ -806,7 +811,7 @@ async function readStdin() {
 async function main() {
   const rawInput = await readStdin();
   const payload = JSON.parse(rawInput);
-  const report = await validateSteps(payload.url, payload.steps ?? [], payload.device, payload.storageState);
+  const report = await validateSteps(payload.url, payload.steps ?? [], payload.device, payload.storageState, payload.variables ?? {});
   process.stdout.write(JSON.stringify(report));
 }
 

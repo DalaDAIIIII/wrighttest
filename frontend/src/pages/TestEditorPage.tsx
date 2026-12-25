@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Breadcrumb, Button, Card, Checkbox, Col, Dropdown, Form, Input, Layout, Modal, Radio, Row, Select, Space, Tag, Typography, message, notification } from 'antd';
+import { Alert, Breadcrumb, Button, Card, Checkbox, Col, Drawer, Dropdown, Empty, Form, Input, Layout, List, Modal, Radio, Row, Select, Space, Spin, Tag, Typography, message, notification } from 'antd';
 import type { MenuProps } from 'antd';
-import { DownOutlined, DownloadOutlined, PlayCircleOutlined, StopOutlined, VideoCameraOutlined, WarningOutlined } from '@ant-design/icons';
+import { DownOutlined, DownloadOutlined, HistoryOutlined, PlayCircleOutlined, StopOutlined, VideoCameraOutlined, WarningOutlined } from '@ant-design/icons';
 import { useNavigate, useParams, useSearchParams, Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { api, createTest, getDatabaseConnections, getDevices, getEnvironments, getProject, getProjectVariables, getTest, startRecording, stopRecording, updateTest, validateTestSteps, runTestWithEnvironment, runAllEnabledTestCases, type ProjectVariable } from '../api/client';
+import { api, createTest, getDatabaseConnections, getDevices, getEnvironments, getProject, getProjectVariables, getTest, getTestStepRevisions, restoreTestStepRevision, startRecording, stopRecording, updateTest, validateTestSteps, runTestWithEnvironment, runAllEnabledTestCases, type ProjectVariable } from '../api/client';
 import AppHeader from '../components/AppHeader';
 import AppFooter from '../components/AppFooter';
 import StepEditor from '../components/StepEditor';
@@ -12,7 +12,7 @@ import TestDataEditor from '../components/test-data/TestDataEditor';
 import VariableAutocompleteInput from '../components/VariableAutocompleteInput';
 import UserMenu from '../components/UserMenu';
 import { useAuth } from '../context/AuthContext';
-import type { DatabaseConnection, Environment, Step, StepValidationResult, Test } from '../types';
+import type { DatabaseConnection, Environment, Step, StepRevision, StepRevisionSource, StepValidationResult, Test } from '../types';
 import {
   hasTestDataValidationErrors,
   getEnabledTestDataCaseOptions,
@@ -254,6 +254,10 @@ export default function TestEditorPage() {
   const [exportKind, setExportKind] = useState<'spec' | 'project'>('spec');
   const [exportMode, setExportMode] = useState<'inline' | 'envvars' | 'raw'>('inline');
   const [exportEnvId, setExportEnvId] = useState<string | undefined>(undefined);
+  const [revisionsOpen, setRevisionsOpen] = useState(false);
+  const [revisions, setRevisions] = useState<StepRevision[]>([]);
+  const [revisionsLoading, setRevisionsLoading] = useState(false);
+  const [restoringRevision, setRestoringRevision] = useState<number | null>(null);
   const [deviceOptions, setDeviceOptions] = useState<{ label: string; value: string }[]>([]);
   const [validationTraceViewerUrl, setValidationTraceViewerUrl] = useState<string | undefined>(undefined);
   const [novncAvailable, setNovncAvailable] = useState(false);
@@ -267,6 +271,7 @@ export default function TestEditorPage() {
   const [editableTestData, setEditableTestData] = useState<EditableTestDataCase[]>([]);
   const [selectedDataCaseIndex, setSelectedDataCaseIndex] = useState<number | undefined>(undefined);
   const stepsRef = useRef<Step[]>([]);
+  const projectDefaultEnvironmentIdRef = useRef<string | undefined>(undefined);
   const initialSnapshotRef = useRef<string>('');
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -282,6 +287,7 @@ export default function TestEditorPage() {
   useEffect(() => {
     initialSnapshotRef.current = '';
     setInitialSnapshotReady(false);
+    projectDefaultEnvironmentIdRef.current = undefined;
 
     if (projectId) {
       setCurrentProjectId(projectId);
@@ -289,6 +295,8 @@ export default function TestEditorPage() {
         .then((project) => {
           setProjectName(project.name);
           setCurrentProjectRole(project.currentUserRole ?? null);
+          projectDefaultEnvironmentIdRef.current = project.defaultEnvironmentId ?? undefined;
+          setSelectedRecordingEnvironmentId((current) => current ?? project.defaultEnvironmentId ?? undefined);
         })
         .catch(() => {
           setProjectName('');
@@ -325,7 +333,7 @@ export default function TestEditorPage() {
       setSteps(stepsRef.current);
       setRecordingProjectId(test.projectId);
       setCurrentProjectId(test.projectId);
-      setSelectedRecordingEnvironmentId(test.environmentId ?? undefined);
+      setSelectedRecordingEnvironmentId(test.environmentId ?? projectDefaultEnvironmentIdRef.current ?? undefined);
       setUseProjectAuthentication(test.useProjectAuthentication ?? true);
       void getProject(test.projectId)
         .then((project) => {
@@ -1092,6 +1100,71 @@ export default function TestEditorPage() {
 
   const isDirty = initialSnapshotReady && currentSnapshot !== initialSnapshotRef.current;
 
+  const revisionSourceLabel = (source: StepRevisionSource) => {
+    switch (source) {
+      case 'auto_repair':
+        return t('editor.revisionSourceAutoRepair');
+      case 'knowledge_verify':
+        return t('editor.revisionSourceKnowledgeVerify');
+      case 'knowledge_materialize':
+        return t('editor.revisionSourceKnowledgeMaterialize');
+      case 'rollback':
+        return t('editor.revisionSourceRollback');
+      default:
+        return t('editor.revisionSourceManual');
+    }
+  };
+
+  const openRevisionHistory = async () => {
+    if (!testId) return;
+    setRevisionsOpen(true);
+    setRevisionsLoading(true);
+    try {
+      const history = await getTestStepRevisions(testId);
+      setRevisions(history.revisions);
+    } catch {
+      message.error(t('editor.revisionHistoryLoadFailed'));
+    } finally {
+      setRevisionsLoading(false);
+    }
+  };
+
+  const handleRestoreRevision = (revision: StepRevision) => {
+    if (!testId) return;
+    confirmModal.confirm({
+      title: t('editor.revisionRestoreTitle', { revision: revision.revision }),
+      content: t('editor.revisionRestoreDescription'),
+      okText: t('editor.revisionRestore'),
+      cancelText: t('common.cancel'),
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        setRestoringRevision(revision.revision);
+        try {
+          const restored = await restoreTestStepRevision(testId, revision.revision);
+          handleStepsChange(restored.steps);
+          // The restore is already persisted, so the editor must not look dirty afterwards.
+          initialSnapshotRef.current = JSON.stringify({
+            name: checkName ?? '',
+            url: selectedUrl ?? '',
+            device: normalizeDeviceForPayload(selectedDevice),
+            environmentId: selectedRecordingEnvironmentId ?? null,
+            useProjectAuthentication,
+            testData: currentApiTestData,
+            selectedDataCaseIndex: selectedDataCaseIndex ?? null,
+            steps: restored.steps
+          });
+          message.success(t('editor.revisionRestored', { revision: restored.restoredFrom }));
+          const history = await getTestStepRevisions(testId);
+          setRevisions(history.revisions);
+        } catch {
+          message.error(t('editor.revisionRestoreFailed'));
+        } finally {
+          setRestoringRevision(null);
+        }
+      }
+    });
+  };
+
   const confirmLeave = (onLeave: () => void) => {
     if (!isDirty) {
       onLeave();
@@ -1189,6 +1262,11 @@ export default function TestEditorPage() {
                   ) : (
                     <Button icon={<VideoCameraOutlined />} onClick={handleStartRecording} disabled={isReadOnly}>
                       {t('editor.startRecording')}
+                    </Button>
+                  )}
+                  {isEdit && (
+                    <Button icon={<HistoryOutlined />} onClick={() => void openRevisionHistory()} loading={revisionsLoading}>
+                      {t('editor.revisionHistory')}
                     </Button>
                   )}
                   {exportTrigger}
@@ -1521,6 +1599,49 @@ export default function TestEditorPage() {
           </Button>
         </div>
       </Modal>
+
+      <Drawer
+        title={t('editor.revisionHistoryTitle')}
+        open={revisionsOpen}
+        onClose={() => setRevisionsOpen(false)}
+        width={420}
+      >
+        <Spin spinning={revisionsLoading}>
+          {!revisionsLoading && revisions.length === 0 ? (
+            <Empty description={t('editor.revisionHistoryEmpty')} />
+          ) : (
+            <List
+              dataSource={revisions}
+              renderItem={(item) => (
+                <List.Item
+                  actions={[
+                    <Button
+                      key="restore"
+                      size="small"
+                      disabled={isReadOnly || item.isCurrent || restoringRevision !== null}
+                      loading={restoringRevision === item.revision}
+                      onClick={() => handleRestoreRevision(item)}
+                    >
+                      {t('editor.revisionRestore')}
+                    </Button>
+                  ]}
+                >
+                  <List.Item.Meta
+                    title={
+                      <Space size={6} wrap>
+                        <Text strong>#{item.revision}</Text>
+                        <Tag>{revisionSourceLabel(item.source)}</Tag>
+                        {item.isCurrent && <Tag color="blue">{t('editor.revisionCurrent')}</Tag>}
+                      </Space>
+                    }
+                    description={`${new Date(item.createdAt).toLocaleString()} · ${t('editor.stepsCount', { count: item.stepCount })}`}
+                  />
+                </List.Item>
+              )}
+            />
+          )}
+        </Spin>
+      </Drawer>
     </Layout>
   );
 }

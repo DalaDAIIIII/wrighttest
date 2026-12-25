@@ -11,7 +11,6 @@ export type ProjectDefaultDevice = (typeof DEFAULT_DEVICE_OPTIONS)[number];
 
 export type ProjectSettingsDraft = {
   description: string;
-  defaultEnvironmentId?: string;
   defaultDevice: string;
 };
 
@@ -29,8 +28,6 @@ export function readProjectSettingsDraft(projectId?: string): ProjectSettingsDra
     const parsed = JSON.parse(rawValue) as Partial<ProjectSettingsDraft>;
     return {
       description: typeof parsed.description === 'string' ? parsed.description : '',
-      defaultEnvironmentId:
-        typeof parsed.defaultEnvironmentId === 'string' && parsed.defaultEnvironmentId ? parsed.defaultEnvironmentId : undefined,
       defaultDevice:
         typeof parsed.defaultDevice === 'string' && DEFAULT_DEVICE_OPTIONS.includes(parsed.defaultDevice as ProjectDefaultDevice)
           ? parsed.defaultDevice

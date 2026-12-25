@@ -1,6 +1,6 @@
 # WrightTest MCP Server
 
-The local MCP server exposes WrightTest projects, knowledge bases, checks, suites, runs, results, project variables, safe database-connection metadata, and safe browser exploration to a connected AI client. It uses the existing authenticated HTTP API; it does not connect directly to WrightTest's PostgreSQL database or implement check execution itself. The server supports **stdio only** and does not add a public MCP endpoint. The registry contains 34 tools: 25 core project/knowledge/check/suite/run/variable/database-metadata tools and nine browser-session tools. AI-assisted generation uses bounded client workflows without embedding an LLM in WrightTest.
+The local MCP server exposes WrightTest projects, knowledge bases, checks, suites, runs, results, project variables, safe database-connection metadata, and safe browser exploration to a connected AI client. It uses the existing authenticated HTTP API; it does not connect directly to WrightTest's PostgreSQL database or implement check execution itself. The server supports **stdio only** and does not add a public MCP endpoint. The registry contains 38 tools: 29 core project/knowledge/check/suite/run/variable/database-metadata tools and nine browser-session tools. AI-assisted generation uses bounded client workflows without embedding an LLM in WrightTest.
 
 ## Tool and API map
 
@@ -12,7 +12,9 @@ The local MCP server exposes WrightTest projects, knowledge bases, checks, suite
 | `update_project` | `PATCH /projects/:id` | Owner only |
 | `list_project_knowledge` | `GET /projects/:projectId/knowledge` | Owner, Editor, Viewer |
 | `get_project_knowledge` | `GET /projects/:projectId/knowledge`, then `GET /projects/:projectId/knowledge/:knowledgeId` (or `/knowledge/sample`) | Owner, Editor, Viewer |
-| `create_checks_from_knowledge` | `POST /projects/:projectId/knowledge/:knowledgeId/materialize` | Owner, Editor |
+| `create_checks_from_knowledge` | `POST /projects/:projectId/knowledge/:knowledgeId/materialize` | Owner, Editor; optional `verify` validates each generated check |
+| `analyze_requirement` | `GET /projects/:projectId`, `GET /projects/:projectId/knowledge[/:knowledgeId]`, `GET /projects/:projectId/knowledge/:knowledgeId/checks` | Owner, Editor, Viewer; read-only matching, creates nothing |
+| `generate_checks_from_requirement` | the `analyze_requirement` reads, then `POST /projects/:projectId/knowledge/:knowledgeId/materialize`, then optional `POST /projects/:projectId/suites` | Owner, Editor; at most five checks per call |
 | `list_project_variables` | `GET /projects/:projectId/variables` | Owner, Editor, Viewer; values follow the API's secret-redaction policy |
 | `create_project_variable` | `POST /projects/:projectId/variables` | Owner, Editor for non-secret values; Owner for secret values |
 | `update_project_variable` | `PATCH /variables/:id` | Owner, Editor for non-secret values; Owner for secret values |
@@ -25,6 +27,7 @@ The local MCP server exposes WrightTest projects, knowledge bases, checks, suite
 | `create_suite` | `POST /projects/:projectId/suites` | Owner, Editor; at least one check is required |
 | `add_check_to_suite` | `GET /projects/:projectId/suites`, then `PATCH /suites/:id` | Owner, Editor |
 | `run_check` | `POST /tests/:id/run` | Owner, Editor; data-driven checks require `dataCaseIndex` |
+| `auto_repair_check` | `POST /tests/:id/auto-repair` | Owner, Editor; locator-only repair, two attempts by default |
 | `run_suite` | `POST /suites/:id/run` | Owner, Editor |
 | `get_suite_run` | `GET /suite-runs/:id` | Owner, Editor, Viewer |
 | `cancel_suite_run` | `POST /suite-runs/:id/cancel` | Owner, Editor |
@@ -114,15 +117,19 @@ Expected generation flow: `list_projects`/`get_project` → `list_project_knowle
 The registered tools are:
 
 - Projects: `list_projects`, `get_project`, `create_project`, `update_project`.
-- Knowledge bases: `list_project_knowledge`, `get_project_knowledge` (supports multiple knowledge bases per project by `knowledgeId` or `name`), `create_checks_from_knowledge` (turns feature templates into linked project checks).
+- Knowledge bases: `list_project_knowledge`, `get_project_knowledge` (supports multiple knowledge bases per project by `knowledgeId` or `name`), `create_checks_from_knowledge` (turns feature templates into linked project checks), `analyze_requirement` (read-only requirement-to-template matching), `generate_checks_from_requirement` (matches a requirement, materializes at most five checks, and optionally creates the Suite).
 - Project variables: `list_project_variables`, `create_project_variable`, `update_project_variable`, `delete_project_variable`.
 - Checks: `list_checks`, `get_check`, `create_check`, `update_check`.
 - Suites and Suite Runs: `list_suites`, `create_suite`, `add_check_to_suite`, `run_suite`, `get_suite_run`, `cancel_suite_run`.
-- Individual runs: `run_check`, `get_run_status`, `get_run_results`.
+- Individual runs: `run_check`, `auto_repair_check`, `get_run_status`, `get_run_results`.
 - Database-connection metadata: `list_database_connections`, `get_database_connection`.
 - Browser exploration: `browser_start`, `browser_navigate`, `browser_snapshot`, `browser_click`, `browser_fill`, `browser_select`, `browser_screenshot`, `browser_wait`, `browser_close`.
 
-Tool arguments are validated before API calls. `run_check` and `run_suite` only enqueue work and return run IDs; use status/result tools in later calls rather than holding a tool request open while Playwright runs.
+Tool arguments are validated before API calls. `run_check` and `run_suite` only enqueue work and return run IDs; use status/result tools in later calls rather than holding a tool request open while Playwright runs. `auto_repair_check` is the exception: it validates the failing check on the backend before it enqueues anything, so the call itself takes as long as one browser validation.
+
+Run environment resolution is shared by every execution entry point. For an individual check the order is explicit `environmentId` → the check's own bound environment → the project's default environment → none. A suite run uses a single environment for all of its checks: explicit `environmentId` → the environment shared by every selected check (only when they all agree) → the project default. A suite therefore never mixes environments, and per-check bindings do not silently diverge inside one suite run.
+
+`auto_repair_check` only rewrites locators. A step reported as `not_found` or `ambiguous` is replaced when the backend produced a unique suggestion that differs from the current selector; a step whose element resolved but whose action failed is reported as `likely_product_defect` and left untouched, so assertions are never weakened to make a run pass. It returns one of `repaired`, `already_passed`, `busy`, `no_suggestion`, `validation_failed`, `max_attempts_reached`, `likely_product_defect`, or `data_case_required`. Repairs are capped at two attempts per check by default (`maxAttempts` accepts 1–5), counted in `TestRun.autoRepairCount`, and each repair run records the run it repairs in `repairOfRunId`. `no_suggestion` means the failing step had nothing unique to rewrite and is the expected outcome when the chosen environment is wrong; `validation_failed` means the check could not be validated at all (environment, authentication state, or variables), and nothing was modified.
 
 Run results contain status, duration, step outcomes and sanitized error messages, plus available screenshot/trace links. Environment values and authentication state are excluded. The same backend authorization applies to every call; a Viewer can inspect data but cannot change checks/suites or start runs.
 

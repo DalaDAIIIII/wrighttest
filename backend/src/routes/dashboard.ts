@@ -2,6 +2,7 @@ import { FastifyInstance } from 'fastify';
 import { Prisma, type RunStatus } from '@prisma/client';
 import prisma from '../prisma';
 import { getAccessibleProjectIds, getAuthUser } from '../utils/project-access';
+import { classifyFailureKind } from '../services/failure-kind';
 
 type DashboardRun = {
   id: string;
@@ -183,6 +184,7 @@ export async function dashboardRoutes(fastify: FastifyInstance) {
           latestFailedAt: latestFailed?.startedAt ?? latest.startedAt,
           latestRunStatus: latest.status,
           errorSummary: summarizeError(latestFailed?.error ?? latest.error),
+          failureKind: classifyFailureKind(latestFailed?.error ?? latest.error),
           environmentId: latest.environmentId,
           passedRuns: passedCount,
           failedRuns: failedCount,
@@ -202,6 +204,7 @@ export async function dashboardRoutes(fastify: FastifyInstance) {
       latestFailedAt: Date;
       latestRunStatus: RunStatus;
       errorSummary: string | null;
+      failureKind: string;
       environmentId: string | null;
       passedRuns: number;
       failedRuns: number;

@@ -4,6 +4,7 @@ import prisma from '../prisma';
 import { enqueueTestRun } from '../queue/batch-sequencer';
 import { DATA_DRIVEN_CASE_REQUIRED_ERROR, hasTestDataCases } from '../utils/test-data';
 import { isWebhookSecretConfigured, verifyWebhookSignature } from '../services/webhook-security';
+import { resolveEffectiveRunEnvironmentId } from '../utils/run-environment';
 
 const WebhookPayloadSchema = z.object({
   testId: z.string().optional(),
@@ -31,12 +32,17 @@ export async function webhookRoutes(fastify: FastifyInstance) {
       return reply.status(400).send({ error: result.error.flatten() });
     }
 
-    const { testId, projectId, environmentId } = result.data;
+    const { testId, projectId, environmentId: requestedEnvironmentId } = result.data;
     const jobs: { testRunId: string; testId: string }[] = [];
 
     if (testId) {
       const test = await prisma.test.findUnique({ where: { id: testId } });
       if (!test) return reply.status(404).send({ error: 'Test not found' });
+      const environmentId = await resolveEffectiveRunEnvironmentId({
+        projectId: test.projectId,
+        requestedEnvironmentId,
+        testEnvironmentId: test.environmentId
+      });
 
       if (hasTestDataCases(test.testData)) {
         const run = await prisma.testRun.create({
@@ -65,6 +71,11 @@ export async function webhookRoutes(fastify: FastifyInstance) {
       }
 
       for (const test of tests) {
+        const environmentId = await resolveEffectiveRunEnvironmentId({
+          projectId: test.projectId,
+          requestedEnvironmentId,
+          testEnvironmentId: test.environmentId
+        });
         if (hasTestDataCases(test.testData)) {
           const run = await prisma.testRun.create({
             data: {

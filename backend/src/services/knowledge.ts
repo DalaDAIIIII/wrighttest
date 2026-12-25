@@ -1,6 +1,16 @@
 import { Prisma } from '@prisma/client';
 import prisma from '../prisma';
 import { enqueueTestRun } from '../queue/batch-sequencer';
+import { resolveProjectDefaultEnvironmentId } from '../utils/run-environment';
+import type { Step } from '../types/step';
+import { planAutoRepair } from './auto-repair-plan';
+import { resolveAuthStateForExecution } from './auth-state';
+import type { AuthStorageState } from './auth-state-storage';
+import { applyRepairFixes, classifyValidationReport } from './knowledge-verification';
+import { areStepsEqual, recordStepRevision, saveTestSteps } from './step-revision';
+import { resolveValidationVariables, type ValidationVariables } from './validation-variables';
+import { runValidationInSubprocess } from './validation-runner';
+import type { StepValidationResult, ValidationReport } from './validator';
 import sampleDocument from '../data/knowledge.sample.json';
 
 export type KnowledgeSource = {
@@ -195,6 +205,31 @@ export type KnowledgeMaterializeInput = {
   featureIds?: unknown;
   environmentId?: unknown;
   overwrite?: unknown;
+  verify?: unknown;
+};
+
+export type KnowledgeVerificationIssue = {
+  index: number;
+  status: StepValidationResult['status'];
+  selector?: string;
+  suggestion?: string;
+  error?: string;
+};
+
+export type KnowledgeCheckVerification = {
+  status: 'valid' | 'repaired' | 'issues' | 'unverified' | 'failed';
+  valid: boolean;
+  repairedSteps?: number[];
+  issues?: KnowledgeVerificationIssue[];
+  detail?: string;
+};
+
+export type MaterializeKnowledgeVerificationSummary = {
+  valid: number;
+  repaired: number;
+  issues: number;
+  unverified: number;
+  failed: number;
 };
 
 export type MaterializedKnowledgeCheck = {
@@ -205,11 +240,13 @@ export type MaterializedKnowledgeCheck = {
   testId: string | null;
   status: 'created' | 'updated' | 'skipped';
   issues?: KnowledgeIssue[];
+  verification?: KnowledgeCheckVerification;
 };
 
 export type MaterializeKnowledgeResult = {
   items: MaterializedKnowledgeCheck[];
   summary: { created: number; updated: number; skipped: number };
+  verification?: MaterializeKnowledgeVerificationSummary;
 };
 
 export type KnowledgeCheckSummary = {
@@ -796,18 +833,7 @@ export async function startKnowledgeTrialRun(
     throw new KnowledgeFeatureInvalidError([{ code: 'missing_steps' }]);
   }
 
-  const environmentId = typeof input.environmentId === 'string' && input.environmentId.trim()
-    ? input.environmentId.trim()
-    : null;
-  if (environmentId) {
-    const environment = await prisma.environment.findUnique({
-      where: { id: environmentId },
-      select: { projectId: true }
-    });
-    if (!environment || environment.projectId !== projectId) {
-      throw new KnowledgeFeatureNotFoundError('Environment not found');
-    }
-  }
+  const environmentId = await resolveKnowledgeEnvironmentId(projectId, input.environmentId);
 
   return createTrialRun(projectId, page, feature, environmentId);
 }
@@ -882,6 +908,12 @@ async function assertProjectEnvironment(projectId: string, environmentId: string
   }
 }
 
+async function resolveKnowledgeEnvironmentId(projectId: string, input: unknown): Promise<string | null> {
+  const requested = normalizeEnvironmentId(input);
+  await assertProjectEnvironment(projectId, requested);
+  return requested ?? resolveProjectDefaultEnvironmentId(projectId);
+}
+
 async function requireKnowledgeRecord(projectId: string, knowledgeId: string) {
   const record = await prisma.projectKnowledge.findFirst({
     where: { id: knowledgeId, projectId },
@@ -952,6 +984,85 @@ function uniqueCheckName(base: string, taken: Set<string>) {
   return `${base} (${index})`;
 }
 
+const MAX_VERIFICATION_ISSUES = 20;
+
+function summarizeVerificationIssues(results: StepValidationResult[]): KnowledgeVerificationIssue[] {
+  return results
+    .filter((result) => result.status === 'not_found' || result.status === 'ambiguous' || result.status === 'action_failed')
+    .slice(0, MAX_VERIFICATION_ISSUES)
+    .map((result) => ({
+      index: result.index,
+      status: result.status,
+      ...(typeof result.selector === 'string' ? { selector: result.selector } : {}),
+      ...(typeof result.suggestion === 'string' ? { suggestion: result.suggestion } : {}),
+      ...(typeof result.error === 'string' ? { error: result.error.slice(0, 500) } : {})
+    }));
+}
+
+/**
+ * Validates a freshly materialized check and writes back a unique locator suggestion when one exists.
+ * Failures are reported per check instead of failing the whole materialization.
+ */
+export async function verifyMaterializedCheck(input: {
+  testId: string;
+  url: string;
+  steps: Step[];
+  variables: ValidationVariables;
+  storageState?: AuthStorageState;
+}): Promise<KnowledgeCheckVerification> {
+  let report: ValidationReport;
+  try {
+    report = await runValidationInSubprocess(input.url, input.steps, undefined, input.storageState, input.variables);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : 'Step validation could not run.';
+    return { status: 'failed', valid: false, detail: detail.slice(0, 500) };
+  }
+
+  const outcome = classifyValidationReport(report);
+  if (outcome === 'valid') return { status: 'valid', valid: true };
+  if (outcome === 'unverified') {
+    return {
+      status: 'unverified',
+      valid: false,
+      detail: 'Every step was skipped because the run variables could not be resolved.'
+    };
+  }
+
+  const plan = planAutoRepair(report.results, input.steps);
+  if (plan.kind === 'repair') {
+    const repaired = applyRepairFixes(input.steps, plan.fixes);
+    await saveTestSteps({ testId: input.testId, steps: repaired.steps, source: 'knowledge_verify' });
+    // Rewriting a locator is not proof that it works: re-run the repaired steps once so the
+    // "repaired" status only claims success when the rewritten check actually validates.
+    let confirmation: ValidationReport | null = null;
+    try {
+      confirmation = await runValidationInSubprocess(
+        input.url,
+        repaired.steps,
+        undefined,
+        input.storageState,
+        input.variables
+      );
+    } catch {
+      confirmation = null;
+    }
+    const confirmedValid = confirmation !== null && classifyValidationReport(confirmation) === 'valid';
+    const remainingIssues = confirmation
+      ? summarizeVerificationIssues(confirmation.results)
+      : summarizeVerificationIssues(
+          report.results.filter((result) => !repaired.repairedSteps.includes(result.index))
+        );
+    return {
+      status: 'repaired',
+      valid: confirmedValid,
+      repairedSteps: repaired.repairedSteps,
+      ...(confirmedValid ? {} : { issues: remainingIssues })
+    };
+  }
+
+  return { status: 'issues', valid: false, issues: summarizeVerificationIssues(report.results) };
+}
+
 export async function materializeKnowledgeChecks(
   projectId: string,
   knowledgeId: string,
@@ -963,20 +1074,59 @@ export async function materializeKnowledgeChecks(
   if (targets.length === 0) {
     throw new KnowledgeDocumentError('Select at least one knowledge feature');
   }
-  const environmentId = normalizeEnvironmentId(input.environmentId);
-  await assertProjectEnvironment(projectId, environmentId);
+  const environmentId = await resolveKnowledgeEnvironmentId(projectId, input.environmentId);
   const overwrite = input.overwrite === true;
+  const verify = input.verify === true;
+
+  let verificationVariables: ValidationVariables | null = null;
+  const authStateCache = new Map<boolean, { state?: AuthStorageState; error?: string }>();
+
+  const verifyCheck = async (
+    testId: string,
+    url: string,
+    steps: Step[],
+    useProjectAuthentication: boolean
+  ): Promise<KnowledgeCheckVerification | undefined> => {
+    if (!verify) return undefined;
+    if (!verificationVariables) {
+      try {
+        verificationVariables = await resolveValidationVariables(projectId, environmentId);
+      } catch (error) {
+        const detail = error instanceof Error ? error.message : 'Run variables could not be loaded.';
+        return { status: 'failed', valid: false, detail: detail.slice(0, 500) };
+      }
+    }
+    let auth = authStateCache.get(useProjectAuthentication);
+    if (!auth) {
+      try {
+        auth = {
+          state: await resolveAuthStateForExecution({ projectId, environmentId, useProjectAuthentication })
+        };
+      } catch (error) {
+        auth = { error: error instanceof Error ? error.message : 'Authentication state could not be loaded.' };
+      }
+      authStateCache.set(useProjectAuthentication, auth);
+    }
+    if (auth.error) return { status: 'failed', valid: false, detail: auth.error.slice(0, 500) };
+    return verifyMaterializedCheck({
+      testId,
+      url,
+      steps,
+      variables: verificationVariables,
+      storageState: auth.state
+    });
+  };
 
   const existingTests = await prisma.test.findMany({
     where: { projectId, isTrial: false },
-    select: { id: true, name: true, knowledgeRef: true }
+    select: { id: true, name: true, knowledgeRef: true, steps: true }
   });
-  const byRef = new Map<string, { id: string; name: string }>();
+  const byRef = new Map<string, { id: string; name: string; steps: Prisma.JsonValue }>();
   const takenNames = new Set<string>();
   existingTests.forEach((test) => {
     takenNames.add(test.name);
     const ref = readKnowledgeRef(test.knowledgeRef);
-    if (ref) byRef.set(`${ref.knowledgeId}/${ref.pageId}/${ref.featureId}`, { id: test.id, name: test.name });
+    if (ref) byRef.set(`${ref.knowledgeId}/${ref.pageId}/${ref.featureId}`, { id: test.id, name: test.name, steps: test.steps });
   });
 
   const items: MaterializedKnowledgeCheck[] = [];
@@ -1009,17 +1159,33 @@ export async function materializeKnowledgeChecks(
         items.push({ ...base, testId: existing.id, status: 'skipped', issues: [{ code: 'check_exists' }] });
         continue;
       }
-      await prisma.test.update({
-        where: { id: existing.id },
-        data: {
-          url,
-          steps: steps as unknown as Prisma.InputJsonValue,
-          useProjectAuthentication: Boolean(requiresAuth),
-          knowledgeRef: knowledgeRef as unknown as Prisma.InputJsonValue,
-          ...(environmentId ? { environmentId } : {})
+      const stepsChanged = !areStepsEqual(existing.steps, steps);
+      await prisma.$transaction(async (tx) => {
+        await tx.test.update({
+          where: { id: existing.id },
+          data: {
+            url,
+            useProjectAuthentication: Boolean(requiresAuth),
+            knowledgeRef: knowledgeRef as unknown as Prisma.InputJsonValue,
+            ...(environmentId ? { environmentId } : {})
+          }
+        });
+        // Re-materializing an unchanged template must not consume a revision slot.
+        if (stepsChanged) {
+          await recordStepRevision(tx, {
+            testId: existing.id,
+            steps: steps as unknown as Step[],
+            source: 'knowledge_materialize'
+          });
         }
       });
-      items.push({ ...base, testId: existing.id, status: 'updated' });
+      const verification = await verifyCheck(
+        existing.id,
+        url,
+        steps as unknown as Step[],
+        Boolean(requiresAuth)
+      );
+      items.push({ ...base, testId: existing.id, status: 'updated', ...(verification ? { verification } : {}) });
       continue;
     }
     const name = uniqueCheckName(`${base.pageName} / ${base.featureName}`, takenNames);
@@ -1036,8 +1202,14 @@ export async function materializeKnowledgeChecks(
         projectId
       }
     });
-    byRef.set(`${knowledgeId}/${page.id}/${feature.id}`, { id: created.id, name: created.name });
-    items.push({ ...base, testId: created.id, status: 'created' });
+    byRef.set(`${knowledgeId}/${page.id}/${feature.id}`, { id: created.id, name: created.name, steps: created.steps });
+    const verification = await verifyCheck(
+      created.id,
+      url,
+      steps as unknown as Step[],
+      Boolean(requiresAuth)
+    );
+    items.push({ ...base, testId: created.id, status: 'created', ...(verification ? { verification } : {}) });
   }
 
   return {
@@ -1046,7 +1218,18 @@ export async function materializeKnowledgeChecks(
       created: items.filter((item) => item.status === 'created').length,
       updated: items.filter((item) => item.status === 'updated').length,
       skipped: items.filter((item) => item.status === 'skipped').length
-    }
+    },
+    ...(verify
+      ? {
+          verification: {
+            valid: items.filter((item) => item.verification?.status === 'valid').length,
+            repaired: items.filter((item) => item.verification?.status === 'repaired').length,
+            issues: items.filter((item) => item.verification?.status === 'issues').length,
+            unverified: items.filter((item) => item.verification?.status === 'unverified').length,
+            failed: items.filter((item) => item.verification?.status === 'failed').length
+          }
+        }
+      : {})
   };
 }
 
@@ -1109,8 +1292,7 @@ export async function startKnowledgeBatchTrialRun(
   if (targets.length === 0) {
     throw new KnowledgeDocumentError('Select at least one knowledge feature');
   }
-  const environmentId = normalizeEnvironmentId(input.environmentId);
-  await assertProjectEnvironment(projectId, environmentId);
+  const environmentId = await resolveKnowledgeEnvironmentId(projectId, input.environmentId);
 
   const items: KnowledgeBatchTrialItem[] = [];
   for (const { page, feature } of targets) {

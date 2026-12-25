@@ -124,6 +124,8 @@
   ,"dashboard.passRateDetail": "{{passed}} of {{total}} runs · Last {{days}} days"
   ,"dashboard.activeFailures": "Active failures"
   ,"dashboard.latestRunFailed": "Checks whose latest run failed"
+  ,"dashboard.likelyProductDefect": "Likely product defect"
+  ,"dashboard.likelyProductDefectHint": "The element was found but the action failed, so the page itself is probably broken rather than the selector."
   ,"dashboard.noActiveFailures": "No active failures"
   ,"dashboard.notEvaluated": "Not evaluated"
   ,"dashboard.actionNeeded": "Action needed"
@@ -423,6 +425,21 @@
   ,"editor.noAssertions": "No assertions"
   ,"editor.assertionsCount_one": "{{count}} assertion"
   ,"editor.assertionsCount_other": "{{count}} assertions"
+  ,"editor.revisionHistory": "History"
+  ,"editor.revisionHistoryTitle": "Step revisions"
+  ,"editor.revisionHistoryEmpty": "No step revisions yet. A revision is recorded whenever the steps change."
+  ,"editor.revisionHistoryLoadFailed": "Could not load step revisions"
+  ,"editor.revisionSourceManual": "Manual edit"
+  ,"editor.revisionSourceAutoRepair": "Automatic repair"
+  ,"editor.revisionSourceKnowledgeVerify": "Knowledge verification"
+  ,"editor.revisionSourceKnowledgeMaterialize": "Knowledge template"
+  ,"editor.revisionSourceRollback": "Rollback"
+  ,"editor.revisionCurrent": "Current"
+  ,"editor.revisionRestore": "Restore"
+  ,"editor.revisionRestoreTitle": "Restore revision #{{revision}}?"
+  ,"editor.revisionRestoreDescription": "The current steps are replaced by this revision. The current steps stay in the history, so this restore can itself be rolled back."
+  ,"editor.revisionRestored": "Restored revision #{{revision}}"
+  ,"editor.revisionRestoreFailed": "Could not restore this revision"
   ,"editor.exportSpec": "Export single spec (.spec.ts)"
   ,"editor.exportProject": "Export Playwright project (.zip)"
   ,"editor.export": "Export"
@@ -505,6 +522,8 @@
   ,"step.selectorAmbiguous": "selector ambiguous"
   ,"step.selectorNotFound": "selector not found"
   ,"step.actionFailed": "action failed"
+  ,"step.validation.suggestedSelector": "Suggested selector"
+  ,"step.validation.applySuggestion": "Apply suggestion"
   ,"step.actions": "Actions"
   ,"step.assertions": "Assertions"
   ,"step.variableRuntimeHint": "Variable will be replaced at runtime"
@@ -596,10 +615,13 @@
   ,"projectSettings.name": "Project name"
   ,"projectSettings.noDefaultEnvironment": "No default environment"
   ,"projectSettings.defaultEnvironment": "Default environment"
+  ,"projectSettings.defaultEnvironmentHint": "Used automatically for runs, validation, and knowledge trials that do not specify an environment."
   ,"projectSettings.description": "Description"
   ,"projectSettings.descriptionPlaceholder": "Describe what this project monitors"
   ,"projectSettings.optionalLimit": "Optional. Up to 500 characters."
   ,"projectSettings.defaultDevice": "Default device"
+  ,"projectSettings.autoRepairOnFailure": "Repair locators automatically after a failure"
+  ,"projectSettings.autoRepairOnFailureHint": "When a check fails because a selector matches nothing or too many elements, WrightTest rewrites the step and reruns it once. Every rewrite is kept in the step history."
   ,"projectSettings.save": "Save changes"
   ,"projectSettings.reset": "Reset"
   ,"projectSettings.savedToast": "Project settings saved"
@@ -724,6 +746,18 @@
   "runResult.openInNewTab": "Open trace in a new tab",
   "runResult.traceViewerFrameTitle": "Playwright trace viewer",
   "runResult.runFailed": "Run failed",
+  "runResult.autoRepair": "Auto-repair & rerun",
+  "runResult.autoRepairChain": "Auto-repair attempt {{count}}",
+  "runResult.autoRepair.repaired": "Updated {{count}} locator(s) and queued a new run.",
+  "runResult.autoRepair.already_passed": "The latest run already passed; no repair is needed.",
+  "runResult.autoRepair.busy": "A run or repair is already in progress for this check.",
+  "runResult.autoRepair.test_not_found": "This check no longer exists.",
+  "runResult.autoRepair.no_suggestion": "No failing step had a locator suggestion that differs from its current selector. A wrong run environment often causes this.",
+  "runResult.autoRepair.validation_failed": "The check could not be validated, so nothing was repaired. Check the run environment, authentication state and variables.",
+  "runResult.autoRepair.max_attempts_reached": "Automatic repair stopped after the maximum number of attempts.",
+  "runResult.autoRepair.likely_product_defect": "The element was found but the action failed; this looks like a product defect, so the check was left unchanged.",
+  "runResult.autoRepair.data_case_required": "This check is data-driven; run it with a test data case before repairing.",
+  "runResult.autoRepair.failed": "Automatic repair could not be started.",
   "runBatch.starting": "Starting",
   "runBatch.waiting": "Waiting",
   "runBatch.completed": "Completed",
@@ -1474,6 +1508,17 @@
   ,"knowledge.generateHint": "Selected features are saved as project checks. Invalid templates are skipped."
   ,"knowledge.generateOverwrite": "Existing checks"
   ,"knowledge.generateOverwriteHint": "Update checks that were generated from the same feature"
+  ,"knowledge.generateVerify": "Verify and repair locators after creating"
+  ,"knowledge.generateVerifyHint": "Each created check runs once and a unique locator suggestion is written back automatically. This takes longer."
+  ,"knowledge.generateVerifySummary": "{{valid}} verified · {{repaired}} repaired · {{issues}} need attention · {{unverified}} unverified · {{failed}} failed"
+  ,"knowledge.verifyStatusValid": "Verified"
+  ,"knowledge.verifyStatusRepaired": "Repaired"
+  ,"knowledge.verifyStatusIssues": "Needs attention"
+  ,"knowledge.verifyStatusUnverified": "Unverified"
+  ,"knowledge.verifyStatusFailed": "Verify failed"
+  ,"knowledge.verifyRepairedSteps": "{{count}} step(s) repaired"
+  ,"knowledge.verifyRepairedUnconfirmed": "Locators were rewritten but the confirmation re-run still failed; review the check before using it."
+  ,"knowledge.verifyIssuesCount": "{{count}} step(s) failing"
   ,"knowledge.generateSelectRequired": "Select at least one valid feature."
   ,"knowledge.generateFailed": "Unable to create checks."
   ,"knowledge.generateSummary": "{{created}} created · {{updated}} updated · {{skipped}} skipped"
@@ -1488,6 +1533,12 @@
   ,"knowledge.batchTrial": "Batch trial"
   ,"knowledge.inspectionTitle": "Batch trial · {{name}}"
   ,"knowledge.inspectionHint": "Runs the saved templates of the selected features once and reports each result."
+  ,"knowledge.recheck": "Recheck generated checks"
+  ,"knowledge.recheckHint": "Validates every check generated from this knowledge base in the background, writes back working locator suggestions, and reports the summary here."
+  ,"knowledge.recheckProgress": "Rechecking {{done}}/{{total}}"
+  ,"knowledge.recheckDone": "Recheck finished: {{valid}} valid, {{repaired}} repaired, {{issues}} with issues"
+  ,"knowledge.recheckNothing": "This knowledge base has no generated checks to recheck."
+  ,"knowledge.recheckFailed": "The recheck could not be completed."
   ,"knowledge.inspectionStart": "Start batch trial"
   ,"knowledge.inspectionSummary": "{{passed}} passed · {{failed}} failed · {{total}} total"
   ,"knowledge.inspectionProgress": "{{done}}/{{total}} finished"

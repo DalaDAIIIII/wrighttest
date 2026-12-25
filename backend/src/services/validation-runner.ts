@@ -11,6 +11,7 @@ type ValidateRequest = {
   steps: Step[];
   device?: string;
   storageState?: AuthStorageState;
+  variables?: Record<string, string | number | boolean | null>;
 };
 
 function resolveValidationRunnerPath() {
@@ -54,7 +55,8 @@ export async function runValidationInSubprocess(
   url: string,
   steps: Step[],
   device?: string,
-  storageState?: AuthStorageState
+  storageState?: AuthStorageState,
+  variables?: Record<string, string | number | boolean | null>
 ): Promise<ValidationReport> {
   const runnerPath = resolveValidationRunnerPath();
   const input = JSON.stringify({
@@ -62,7 +64,8 @@ export async function runValidationInSubprocess(
     url,
     steps,
     device,
-    storageState
+    storageState,
+    variables: variables ?? {}
   } satisfies ValidateRequest);
 
   return new Promise((resolve, reject) => {

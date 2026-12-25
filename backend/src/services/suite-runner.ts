@@ -2,6 +2,7 @@ import type { Prisma, SuiteExecutionMode, SuiteRunStatus, Test } from '@prisma/c
 import prisma from '../prisma';
 import { encryptRunVariablesSnapshot, decryptRunVariablesSnapshot, isProjectVariableEncryptionConfigured } from './project-variable-crypto';
 import { buildDataCaseSnapshot, getTestDataCases } from '../utils/test-data';
+import { resolveSuiteEnvironmentId } from '../utils/run-environment';
 import type { VariableEntry } from '../utils/variable-context';
 import { enqueueTestRun } from '../queue/batch-sequencer';
 
@@ -132,9 +133,14 @@ export async function createSuiteRun(suite: SuiteLike, options: {
   if (options.dataCaseIndexes) config.dataCaseIndexes = { ...config.dataCaseIndexes, ...options.dataCaseIndexes };
   const tests = await prisma.test.findMany({
     where: { id: { in: config.orderedTestIds }, projectId: suite.projectId },
-    select: { id: true, steps: true, testData: true }
+    select: { id: true, steps: true, testData: true, environmentId: true }
   });
   if (tests.length !== config.orderedTestIds.length) throw new Error('All suite checks must exist in the same project.');
+  const environmentId = await resolveSuiteEnvironmentId({
+    projectId: suite.projectId,
+    requestedEnvironmentId: options.environmentId,
+    checkEnvironmentIds: tests.map((test) => test.environmentId)
+  });
   validateSuiteConfiguration({ executionMode: suite.executionMode, testIds: config.orderedTestIds, config, tests });
 
   const ids = suite.executionMode === 'SEQUENTIAL' ? config.orderedTestIds.slice(0, 1) : config.orderedTestIds;
@@ -144,7 +150,7 @@ export async function createSuiteRun(suite: SuiteLike, options: {
         suiteId: suite.id,
         projectId: suite.projectId,
         suiteName: suite.name,
-        environmentId: options.environmentId,
+        environmentId,
         scheduleId: options.scheduleId,
         triggeredBy: options.triggeredBy,
         executionMode: suite.executionMode,
@@ -164,7 +170,7 @@ export async function createSuiteRun(suite: SuiteLike, options: {
         data: {
           testId,
           status: 'PENDING',
-          environmentId: options.environmentId,
+          environmentId,
           scheduleId: options.scheduleId,
           suiteRunId: suiteRun.id,
           suiteOrder: order,
@@ -182,7 +188,7 @@ export async function createSuiteRun(suite: SuiteLike, options: {
   });
 
   try {
-    for (const run of created.created) await enqueueTestRun({ id: run.id, testId: run.testId, environmentId: options.environmentId });
+    for (const run of created.created) await enqueueTestRun({ id: run.id, testId: run.testId, environmentId });
   } catch (error) {
     await prisma.$transaction(async (tx) => {
       await tx.testRun.updateMany({

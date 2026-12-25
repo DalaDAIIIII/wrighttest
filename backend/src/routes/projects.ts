@@ -443,6 +443,16 @@ export async function projectRoutes(fastify: FastifyInstance) {
       return reply.status(getProjectAccessStatusCode(error)).send({ error: error instanceof Error ? error.message : 'Forbidden' });
     }
 
+    if (result.data.defaultEnvironmentId) {
+      const environment = await prisma.environment.findUnique({
+        where: { id: result.data.defaultEnvironmentId },
+        select: { projectId: true }
+      });
+      if (!environment || environment.projectId !== req.params.id) {
+        return reply.status(404).send({ error: 'Environment not found' });
+      }
+    }
+
     try {
       const project = await prisma.project.update({
         where: { id: req.params.id },

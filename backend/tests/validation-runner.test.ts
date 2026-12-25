@@ -65,3 +65,36 @@ test('authenticated validation keeps the backend event loop available', { timeou
     });
   }
 });
+
+test('validation interpolates variables into the URL and steps', { timeout: 15_000 }, async () => {
+  const server = http.createServer((_request, response) => {
+    response.writeHead(200, { 'content-type': 'text/html' }).end('<input data-testid="email" />');
+  });
+
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address === 'object');
+    const origin = `http://127.0.0.1:${address.port}`;
+
+    const report = await runValidationInSubprocess(
+      '{{BASE_URL}}',
+      [
+        { action: 'fill', selector: "page.getByTestId('email')", value: '{{EMAIL}}' },
+        { action: 'assertVisible', selector: "page.getByTestId('{{FIELD}}')" }
+      ],
+      undefined,
+      undefined,
+      { BASE_URL: origin, EMAIL: 'user@example.test', FIELD: 'email' }
+    );
+
+    assert.equal(report.valid, true);
+    assert.deepEqual(report.results.map((result) => result.status), ['ok', 'ok']);
+  } finally {
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => (error ? reject(error) : resolve()));
+    });
+  }
+});

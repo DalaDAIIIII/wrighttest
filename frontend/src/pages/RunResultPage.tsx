@@ -8,6 +8,7 @@ import {
   Collapse,
   Image,
   Layout,
+  message,
   Progress,
   Row,
   Skeleton,
@@ -20,7 +21,7 @@ import {
 } from 'antd';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { getRun, runTest, runTestWithEnvironment } from '../api/client';
+import { autoRepairCheck, getRun, runTest, runTestWithEnvironment } from '../api/client';
 import AppHeader from '../components/AppHeader';
 import AppFooter from '../components/AppFooter';
 import UserMenu from '../components/UserMenu';
@@ -203,6 +204,7 @@ export default function RunResultPage() {
   const { setProject: setShellProject } = useAppShell();
   const [run, setRun] = useState<TestRun | null>(null);
   const [rerunning, setRerunning] = useState(false);
+  const [repairing, setRepairing] = useState(false);
   const [expandedStepKeys, setExpandedStepKeys] = useState<number[]>([]);
   const [expandedMobileStep, setExpandedMobileStep] = useState<number | null>(null);
   const [focusedFailedStep, setFocusedFailedStep] = useState<number | null>(null);
@@ -358,6 +360,25 @@ export default function RunResultPage() {
     }
   };
 
+  const handleAutoRepair = async () => {
+    if (!run) return;
+    setRepairing(true);
+    try {
+      const outcome = await autoRepairCheck(run.testId, run.environmentId);
+      if (outcome.status === 'repaired' && outcome.testRunId) {
+        message.success(t('runResult.autoRepair.repaired', { count: outcome.repairedSteps?.length ?? 0 }));
+        navigate(`/runs/${outcome.testRunId}`);
+        return;
+      }
+      const notify = outcome.status === 'already_passed' ? message.info : message.warning;
+      notify(t(`runResult.autoRepair.${outcome.status}`));
+    } catch {
+      message.error(t('runResult.autoRepair.failed'));
+    } finally {
+      setRepairing(false);
+    }
+  };
+
   const traceSummaryCard = (
     <Card
       size="small"
@@ -417,6 +438,9 @@ export default function RunResultPage() {
                         {t('runResult.title')}
                       </Title>
                       {run && <RunStatusBadge status={run.status} />}
+                      {run && (run.autoRepairCount ?? 0) > 0 && (
+                        <Tag color="blue">{t('runResult.autoRepairChain', { count: run.autoRepairCount })}</Tag>
+                      )}
                     </Space>
                     <Text type="secondary">
                       {t('runResult.description')}
@@ -539,6 +563,11 @@ export default function RunResultPage() {
                     {run.testId && (
                       <Button onClick={() => void handleRerun()} loading={rerunning}>
                         {t('dashboard.rerun')}
+                      </Button>
+                    )}
+                    {run.testId && (
+                      <Button onClick={() => void handleAutoRepair()} loading={repairing}>
+                        {t('runResult.autoRepair')}
                       </Button>
                     )}
                     {run.testId && (

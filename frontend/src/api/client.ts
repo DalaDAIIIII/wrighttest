@@ -17,11 +17,13 @@ import type {
   Suite,
   SuiteRun,
   Step,
+  StepRevision,
   Test,
   TestRun,
   TestRunBatch,
   RunsResponse,
   ValidationReport,
+  AutoRepairOutcome,
   KnowledgeDocument,
   KnowledgeListResponse,
   KnowledgeResponse,
@@ -166,8 +168,10 @@ export const createProject = (name: string) =>
 export const deleteProject = (id: string) =>
   api.delete(`/projects/${id}`);
 
-export const updateProject = (id: string, data: { name: string }) =>
-  api.patch<Project>(`/projects/${id}`, data).then((r) => r.data);
+export const updateProject = (
+  id: string,
+  data: { name?: string; defaultEnvironmentId?: string | null; autoRepairOnFailure?: boolean }
+) => api.patch<Project>(`/projects/${id}`, data).then((r) => r.data);
 
 export const getProject = (id: string) =>
   api.get<ProjectWorkspace>(`/projects/${id}`).then((r) => r.data);
@@ -457,6 +461,20 @@ export const validateTestSteps = (
     useProjectAuthentication
   }).then((r) => r.data);
 
+export const autoRepairCheck = (testId: string, environmentId?: string | null, maxAttempts?: number) =>
+  api.post<AutoRepairOutcome>(`/tests/${testId}/auto-repair`, {
+    ...(environmentId ? { environmentId } : {}),
+    ...(maxAttempts === undefined ? {} : { maxAttempts })
+  }).then((r) => r.data);
+
+export const getTestStepRevisions = (testId: string) =>
+  api.get<{ currentRevision: number; revisions: StepRevision[] }>(`/tests/${testId}/revisions`).then((r) => r.data);
+
+export const restoreTestStepRevision = (testId: string, revision: number) =>
+  api.post<{ status: 'restored'; restoredFrom: number; revision: number; steps: Step[] }>(
+    `/tests/${testId}/revisions/${revision}/restore`
+  ).then((r) => r.data);
+
 export const startRecording = (
   url: string,
   projectId: string,
@@ -505,7 +523,7 @@ export const listKnowledgeChecks = (projectId: string, knowledgeId: string) =>
 export const materializeKnowledgeChecks = (
   projectId: string,
   knowledgeId: string,
-  data: { pageId?: string; featureIds?: string[]; environmentId?: string; overwrite?: boolean }
+  data: { pageId?: string; featureIds?: string[]; environmentId?: string; overwrite?: boolean; verify?: boolean }
 ) =>
   api.post<KnowledgeMaterializeResult>(`/projects/${projectId}/knowledge/${knowledgeId}/materialize`, data).then((r) => r.data);
 
@@ -515,6 +533,35 @@ export const startKnowledgeBatchTrial = (
   data: { pageId?: string; featureIds?: string[]; environmentId?: string }
 ) =>
   api.post<KnowledgeBatchTrialResult>(`/projects/${projectId}/knowledge/${knowledgeId}/trial-runs`, data).then((r) => r.data);
+
+export type KnowledgeRecheckStatus = {
+  state: 'waiting' | 'active' | 'completed' | 'failed' | 'delayed' | 'unknown';
+  completed: number;
+  total: number;
+  result?: {
+    total: number;
+    valid: number;
+    repaired: number;
+    issues: number;
+    unverified: number;
+    failed: number;
+  };
+  error?: string;
+};
+
+export const startKnowledgeRecheck = (
+  projectId: string,
+  knowledgeId: string,
+  data: { environmentId?: string }
+) =>
+  api
+    .post<{ jobId: string; checkCount: number }>(`/projects/${projectId}/knowledge/${knowledgeId}/recheck`, data)
+    .then((r) => r.data);
+
+export const getKnowledgeRecheck = (projectId: string, knowledgeId: string, jobId: string) =>
+  api
+    .get<KnowledgeRecheckStatus>(`/projects/${projectId}/knowledge/${knowledgeId}/recheck/${jobId}`)
+    .then((r) => r.data);
 
 export const listKnowledgeVersions = (projectId: string, knowledgeId: string) =>
   api

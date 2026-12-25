@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Card, Col, Collapse, Drawer, Dropdown, Input, Modal, Popconfirm, Row, Select, Space, Tag, Tooltip, Typography, message } from 'antd';
 import type { MenuProps } from 'antd';
-import { DeleteOutlined, DownloadOutlined, EditOutlined, ExperimentOutlined, FileAddOutlined, HistoryOutlined, MoreOutlined, PlayCircleOutlined, PlusOutlined, SaveOutlined, SearchOutlined, UndoOutlined, UploadOutlined } from '@ant-design/icons';
+import { DeleteOutlined, DownloadOutlined, EditOutlined, ExperimentOutlined, FileAddOutlined, HistoryOutlined, MoreOutlined, PlayCircleOutlined, PlusOutlined, SaveOutlined, SearchOutlined, SyncOutlined, UndoOutlined, UploadOutlined } from '@ant-design/icons';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
@@ -10,6 +10,7 @@ import {
   getDatabaseConnections,
   getEnvironments,
   getKnowledge,
+  getKnowledgeRecheck,
   getProjectVariables,
   getRun,
   getSampleKnowledge,
@@ -17,6 +18,7 @@ import {
   listKnowledgeChecks,
   resetKnowledge,
   saveKnowledge,
+  startKnowledgeRecheck,
   startKnowledgeTrialRun,
   validateKnowledge,
   type ProjectVariable
@@ -175,6 +177,8 @@ export default function KnowledgePage() {
   const [environments, setEnvironments] = useState<Environment[]>([]);
   const [trial, setTrial] = useState<TrialState | null>(null);
   const [checks, setChecks] = useState<KnowledgeCheckSummary[]>([]);
+  const [recheck, setRecheck] = useState<{ jobId: string; completed: number; total: number; running: boolean } | null>(null);
+  const [recheckStarting, setRecheckStarting] = useState(false);
   const [materializeTarget, setMaterializeTarget] = useState<FeatureTarget | null>(null);
   const [inspectionTarget, setInspectionTarget] = useState<FeatureTarget | null>(null);
   const [versionsOpen, setVersionsOpen] = useState(false);
@@ -243,6 +247,8 @@ export default function KnowledgePage() {
     setEnvironments([]);
     setTrial(null);
     setChecks([]);
+    setRecheck(null);
+    setRecheckStarting(false);
     setMaterializeTarget(null);
     setInspectionTarget(null);
     setVersionsOpen(false);
@@ -280,6 +286,67 @@ export default function KnowledgePage() {
       if (timer) clearTimeout(timer);
     };
   }, [trial?.runId, t]);
+
+  const handleStartRecheck = async () => {
+    if (!projectId || !data?.id) return;
+    setRecheckStarting(true);
+    try {
+      const started = await startKnowledgeRecheck(projectId, data.id, {});
+      if (started.checkCount === 0) {
+        message.info(t('knowledge.recheckNothing'));
+        return;
+      }
+      setRecheck({ jobId: started.jobId, completed: 0, total: started.checkCount, running: true });
+    } catch {
+      message.error(t('knowledge.recheckFailed'));
+    } finally {
+      setRecheckStarting(false);
+    }
+  };
+
+  useEffect(() => {
+    const jobId = recheck?.jobId;
+    const knowledgeId = data?.id;
+    if (!jobId || !projectId || !knowledgeId) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      try {
+        const status = await getKnowledgeRecheck(projectId, knowledgeId, jobId);
+        if (cancelled) return;
+        if (status.state === 'completed') {
+          setRecheck(null);
+          const summary = status.result;
+          message.success(t('knowledge.recheckDone', {
+            valid: summary?.valid ?? 0,
+            repaired: summary?.repaired ?? 0,
+            issues: summary?.issues ?? 0
+          }));
+          await refreshChecks();
+          return;
+        }
+        if (status.state === 'failed') {
+          setRecheck(null);
+          message.error(status.error ?? t('knowledge.recheckFailed'));
+          return;
+        }
+        setRecheck((current) => current && current.jobId === jobId
+          ? { ...current, completed: status.completed, total: status.total || current.total }
+          : current);
+        timer = setTimeout(() => { void poll(); }, 2000);
+      } catch {
+        if (!cancelled) {
+          setRecheck(null);
+          message.error(t('knowledge.recheckFailed'));
+        }
+      }
+    };
+    void poll();
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+    };
+  }, [recheck?.jobId, projectId, data?.id, refreshChecks, t]);
 
   useEffect(() => {
     const version = ++validationVersion.current;
@@ -880,6 +947,20 @@ export default function KnowledgePage() {
                     {t('knowledge.batchTrial')}
                   </Button>
                 </Tooltip>
+                {checks.length > 0 ? (
+                  <Tooltip title={t('knowledge.recheckHint')}>
+                    <Button
+                      size="small"
+                      icon={<SyncOutlined />}
+                      loading={recheckStarting || Boolean(recheck?.running)}
+                      onClick={() => void handleStartRecheck()}
+                    >
+                      {recheck?.running
+                        ? t('knowledge.recheckProgress', { done: recheck.completed, total: recheck.total })
+                        : t('knowledge.recheck')}
+                    </Button>
+                  </Tooltip>
+                ) : null}
               </Space>
             ) : null}
           >

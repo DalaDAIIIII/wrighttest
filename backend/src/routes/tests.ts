@@ -4,9 +4,13 @@ import { z } from 'zod';
 import prisma from '../prisma';
 import { CreateTestSchema, StepSchema, UpdateTestSchema } from '../schemas/test.schema';
 import { runValidationInSubprocess } from '../services/validation-runner';
+import { attemptAutoRepair } from '../services/auto-repair';
 import { getAvailableDevices } from '../utils/devices';
 import { getAuthUser, getProjectAccessStatusCode, requireProjectRole } from '../utils/project-access';
 import { deleteAuthStateArtifact, resolveAuthStateForExecution } from '../services/auth-state';
+import { resolveValidationVariables } from '../services/validation-variables';
+import { resolveProjectDefaultEnvironmentId } from '../utils/run-environment';
+import { areStepsEqual, listStepRevisions, recordStepRevision, restoreStepRevision } from '../services/step-revision';
 import path from 'node:path';
 import { resolveArtifactPath } from '../services/artifact-path';
 
@@ -29,6 +33,11 @@ const ValidateStepsSchema = z.object({
   device: z.string().optional(),
   environmentId: z.string().optional(),
   useProjectAuthentication: z.boolean().default(true)
+});
+
+const AutoRepairSchema = z.object({
+  environmentId: z.string().optional(),
+  maxAttempts: z.number().int().min(1).max(5).optional()
 });
 
 function normalizeDevice(device?: string | null) {
@@ -137,7 +146,7 @@ export async function testRoutes(fastify: FastifyInstance) {
 
     const existingTest = await prisma.test.findUnique({
       where: { id: req.params.id },
-      select: { projectId: true }
+      select: { projectId: true, steps: true }
     });
     if (!existingTest) return reply.status(404).send({ error: 'Test not found' });
 
@@ -147,19 +156,71 @@ export async function testRoutes(fastify: FastifyInstance) {
       if (result.data.steps && !(await validateConnectionReferences(existingTest.projectId, result.data.steps))) {
         return reply.status(400).send({ error: 'A database connection referenced by this Check does not belong to this project.' });
       }
-      const test = await prisma.test.update({
-        where: { id: req.params.id },
-        data: {
-          ...result.data,
-          ...(result.data.testData ? { testData: result.data.testData as Prisma.InputJsonValue } : {}),
-          device: normalizeDevice(result.data.device),
-          environmentId: normalizeEnvironmentId(result.data.environmentId)
-        } as Prisma.TestUncheckedUpdateInput
+      const { steps: nextSteps, ...rest } = result.data;
+      const stepsChanged = Boolean(nextSteps) && !areStepsEqual(existingTest.steps, nextSteps);
+      const test = await prisma.$transaction(async (tx) => {
+        if (nextSteps && stepsChanged) {
+          await recordStepRevision(tx, { testId: req.params.id, steps: nextSteps, source: 'manual' });
+        }
+        return tx.test.update({
+          where: { id: req.params.id },
+          data: {
+            ...rest,
+            ...(result.data.testData ? { testData: result.data.testData as Prisma.InputJsonValue } : {}),
+            device: normalizeDevice(result.data.device),
+            environmentId: normalizeEnvironmentId(result.data.environmentId)
+          } as Prisma.TestUncheckedUpdateInput
+        });
       });
       return test;
     } catch (error) {
       return reply.status(getProjectAccessStatusCode(error)).send({ error: error instanceof Error ? error.message : 'Test not found' });
     }
+  });
+
+  fastify.get<{ Params: { id: string } }>('/tests/:id/revisions', async (req, reply) => {
+    const test = await prisma.test.findUnique({
+      where: { id: req.params.id },
+      select: { projectId: true, stepsRevision: true }
+    });
+    if (!test) return reply.status(404).send({ error: 'Test not found' });
+
+    const { userId } = getAuthUser(req);
+    try {
+      await requireProjectRole(test.projectId, userId, ['OWNER', 'EDITOR', 'VIEWER']);
+    } catch (error) {
+      return reply.status(getProjectAccessStatusCode(error)).send({ error: error instanceof Error ? error.message : 'Forbidden' });
+    }
+
+    return {
+      currentRevision: test.stepsRevision,
+      revisions: await listStepRevisions(req.params.id, test.stepsRevision)
+    };
+  });
+
+  fastify.post<{ Params: { id: string; revision: string } }>('/tests/:id/revisions/:revision/restore', async (req, reply) => {
+    const test = await prisma.test.findUnique({
+      where: { id: req.params.id },
+      select: { projectId: true }
+    });
+    if (!test) return reply.status(404).send({ error: 'Test not found' });
+
+    const { userId } = getAuthUser(req);
+    try {
+      await requireProjectRole(test.projectId, userId, ['OWNER', 'EDITOR']);
+    } catch (error) {
+      return reply.status(getProjectAccessStatusCode(error)).send({ error: error instanceof Error ? error.message : 'Forbidden' });
+    }
+
+    const revision = Number.parseInt(req.params.revision, 10);
+    if (!Number.isInteger(revision) || revision < 1) {
+      return reply.status(400).send({ error: 'Invalid revision' });
+    }
+
+    const restored = await restoreStepRevision(req.params.id, revision);
+    if (!restored) return reply.status(404).send({ error: 'Revision not found' });
+
+    return { status: 'restored', ...restored };
   });
 
   fastify.delete<{ Params: { id: string } }>('/tests/:id', async (req, reply) => {
@@ -213,16 +274,19 @@ export async function testRoutes(fastify: FastifyInstance) {
     }
 
     try {
+      const environmentId = result.data.environmentId ?? (await resolveProjectDefaultEnvironmentId(result.data.projectId)) ?? undefined;
       const storageState = await resolveAuthStateForExecution({
         projectId: result.data.projectId,
-        environmentId: result.data.environmentId,
+        environmentId,
         useProjectAuthentication: result.data.useProjectAuthentication
       });
+      const variables = await resolveValidationVariables(result.data.projectId, environmentId);
       const report = await runValidationInSubprocess(
         result.data.url,
         result.data.steps,
         result.data.device,
-        storageState
+        storageState,
+        variables
       );
       const { tracePath, ...safeReport } = report;
       let traceUrl: string | undefined;
@@ -250,6 +314,43 @@ export async function testRoutes(fastify: FastifyInstance) {
       const message = error instanceof Error ? error.message : 'Validation failed';
       return reply.status(500).send({ error: message });
     }
+  });
+
+  fastify.post<{ Params: { id: string } }>('/tests/:id/auto-repair', async (req, reply) => {
+    const body = AutoRepairSchema.safeParse(req.body ?? {});
+    if (!body.success) {
+      return reply.status(400).send({ error: body.error.flatten() });
+    }
+
+    const test = await prisma.test.findUnique({
+      where: { id: req.params.id },
+      select: { projectId: true }
+    });
+    if (!test) return reply.status(404).send({ error: 'Test not found' });
+
+    const { userId } = getAuthUser(req);
+    try {
+      await requireProjectRole(test.projectId, userId, ['OWNER', 'EDITOR']);
+    } catch (error) {
+      return reply.status(getProjectAccessStatusCode(error)).send({ error: error instanceof Error ? error.message : 'Forbidden' });
+    }
+
+    if (body.data.environmentId) {
+      const environment = await prisma.environment.findUnique({
+        where: { id: body.data.environmentId },
+        select: { projectId: true }
+      });
+      if (!environment || environment.projectId !== test.projectId) {
+        return reply.status(404).send({ error: 'Environment not found' });
+      }
+    }
+
+    const outcome = await attemptAutoRepair(req.params.id, {
+      environmentId: body.data.environmentId,
+      maxAttempts: body.data.maxAttempts
+    });
+
+    return reply.status(outcome.status === 'repaired' ? 202 : 200).send(outcome);
   });
 
   fastify.get('/devices', async () => getAvailableDevices());

@@ -15,6 +15,7 @@ import {
   Select,
   Space,
   Statistic,
+  Switch,
   Table,
   Tag,
   Tooltip,
@@ -620,6 +621,9 @@ export default function ProjectPage() {
     role: 'VIEWER'
   });
   const settingsHydratedRef = useRef(false);
+  const defaultEnvironmentDirtyRef = useRef(false);
+  const autoRepairDirtyRef = useRef(false);
+  const [projectAutoRepairEnabled, setProjectAutoRepairEnabled] = useState(true);
   const projectLoadRef = useRef<{ projectId: string; promise: Promise<void> } | null>(null);
 
   const summary = project?.summary;
@@ -682,6 +686,9 @@ export default function ProjectPage() {
 
   useEffect(() => {
     settingsHydratedRef.current = false;
+    defaultEnvironmentDirtyRef.current = false;
+    autoRepairDirtyRef.current = false;
+    setProjectAutoRepairEnabled(true);
     setProjectDescription('');
     setSavedProjectDescription('');
     setProjectDefaultEnvironmentId(undefined);
@@ -704,8 +711,8 @@ export default function ProjectPage() {
     if (!project || settingsHydratedRef.current) return;
     const draft = readProjectSettingsDraft(project.id);
     const nextDefaultEnvironmentId =
-      draft?.defaultEnvironmentId && environments.some((environment) => environment.id === draft.defaultEnvironmentId)
-        ? draft.defaultEnvironmentId
+      project.defaultEnvironmentId && environments.some((environment) => environment.id === project.defaultEnvironmentId)
+        ? project.defaultEnvironmentId
         : resolveInitialEnvironmentId(environments);
     const nextDescription = draft?.description ?? '';
 
@@ -714,6 +721,7 @@ export default function ProjectPage() {
     setSavedProjectDescription(nextDescription.trim());
     setProjectDefaultEnvironmentId(nextDefaultEnvironmentId);
     setProjectDefaultDevice(draft?.defaultDevice ?? DEFAULT_DEVICE_OPTIONS[0]);
+    setProjectAutoRepairEnabled(project.autoRepairOnFailure ?? true);
     settingsHydratedRef.current = true;
   }, [environments, project]);
 
@@ -1548,14 +1556,29 @@ export default function ProjectPage() {
 
     setSavingProject(true);
     try {
-      if (nextName !== project.name) {
-        const updated = await updateProject(project.id, { name: nextName });
-        setProject((current) => (current ? { ...current, ...updated, name: updated.name } : current));
+      // The "no default environment" option uses an empty string, which the API rejects; clear it as null.
+      const nextDefaultEnvironment = nextDefaultEnvironmentId?.trim() ? nextDefaultEnvironmentId : null;
+      const projectPatch: { name?: string; defaultEnvironmentId?: string | null; autoRepairOnFailure?: boolean } = {};
+      if (nextName !== project.name) projectPatch.name = nextName;
+      if (
+        defaultEnvironmentDirtyRef.current &&
+        (project.defaultEnvironmentId ?? null) !== nextDefaultEnvironment
+      ) {
+        projectPatch.defaultEnvironmentId = nextDefaultEnvironment;
+      }
+      if (autoRepairDirtyRef.current && (project.autoRepairOnFailure ?? true) !== projectAutoRepairEnabled) {
+        projectPatch.autoRepairOnFailure = projectAutoRepairEnabled;
+      }
+
+      if (Object.keys(projectPatch).length > 0) {
+        const updated = await updateProject(project.id, projectPatch);
+        setProject((current) => (current ? { ...current, ...updated } : current));
         notifyProjectsUpdated();
       }
+      defaultEnvironmentDirtyRef.current = false;
+      autoRepairDirtyRef.current = false;
       writeProjectSettingsDraft(project.id, {
         description: nextDescription,
-        defaultEnvironmentId: nextDefaultEnvironmentId,
         defaultDevice: projectDefaultDevice
       });
       setProjectDescription(nextDescription);
@@ -1575,6 +1598,9 @@ export default function ProjectPage() {
     setProjectDescription('');
     setSavedProjectDescription('');
     setProjectDefaultEnvironmentId(resolveInitialEnvironmentId(environments));
+    defaultEnvironmentDirtyRef.current = false;
+    setProjectAutoRepairEnabled(project.autoRepairOnFailure ?? true);
+    autoRepairDirtyRef.current = false;
     setProjectDefaultDevice(DEFAULT_DEVICE_OPTIONS[0]);
     setProjectNameError(null);
     setProjectDescriptionError(null);
@@ -2739,7 +2765,10 @@ export default function ProjectPage() {
                               <Select
                                 value={environments.length === 0 ? '' : projectDefaultEnvironmentId}
                                 disabled={isViewer || environments.length === 0}
-                                onChange={(value) => setProjectDefaultEnvironmentId(value)}
+                                onChange={(value) => {
+                                  defaultEnvironmentDirtyRef.current = true;
+                                  setProjectDefaultEnvironmentId(value);
+                                }}
                                 placeholder={t('projectSettings.noDefaultEnvironment')}
                                 style={{ marginTop: 8, width: '100%' }}
                                 options={[
@@ -2747,6 +2776,9 @@ export default function ProjectPage() {
                                   ...environments.map((environment) => ({ label: environment.name, value: environment.id }))
                                 ]}
                               />
+                              <Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 6 }}>
+                                {t('projectSettings.defaultEnvironmentHint')}
+                              </Text>
                             </div>
                           </Col>
                           <Col xs={24} md={12}>
@@ -2787,6 +2819,24 @@ export default function ProjectPage() {
                                 style={{ marginTop: 8, width: '100%' }}
                                 options={DEFAULT_DEVICE_OPTIONS.map((device) => ({ label: device, value: device }))}
                               />
+                            </div>
+                          </Col>
+                          <Col xs={24}>
+                            <div>
+                              <Space align="center" size={12}>
+                                <Switch
+                                  checked={projectAutoRepairEnabled}
+                                  disabled={isViewer}
+                                  onChange={(checked) => {
+                                    autoRepairDirtyRef.current = true;
+                                    setProjectAutoRepairEnabled(checked);
+                                  }}
+                                />
+                                <Text>{t('projectSettings.autoRepairOnFailure')}</Text>
+                              </Space>
+                              <Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 6 }}>
+                                {t('projectSettings.autoRepairOnFailureHint')}
+                              </Text>
                             </div>
                           </Col>
                         </Row>

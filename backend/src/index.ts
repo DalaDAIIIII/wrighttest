@@ -11,6 +11,8 @@ import path from 'node:path';
 import prisma from './prisma';
 import { authRoutes } from './routes/auth';
 import { startTestWorker } from './queue/worker';
+import { startAutoRepairWorker } from './queue/auto-repair-worker';
+import { startKnowledgeRecheckWorker } from './queue/knowledge-recheck-worker';
 import { dashboardRoutes } from './routes/dashboard';
 import { channelRoutes } from './routes/channels';
 import { exportRoutes } from './routes/export';
@@ -222,6 +224,8 @@ async function start() {
   await fastify.register(recordingRoutes);
   if (process.env.DISABLE_TEST_WORKER !== '1') {
     await startTestWorker();
+    await startAutoRepairWorker();
+    await startKnowledgeRecheckWorker();
   }
   await schedulerService.loadAll();
 

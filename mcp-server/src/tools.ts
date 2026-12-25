@@ -1,6 +1,7 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { jsonBody, redactStrings, WrightTestApi } from './api.js';
+import { analyzeRequirement, type RequirementPage } from './requirement-analysis.js';
 
 const StepSchema = z.object({
   action: z.enum(['goto', 'click', 'fill', 'press', 'keyboardPress', 'selectOption', 'assertVisible', 'assertHidden', 'assertText', 'assertValue', 'assertURL', 'assertTitle', 'assertChecked', 'assertCount', 'waitForSelector', 'executeSql', 'assertDatabaseResult', 'generateData', 'captureValue', 'httpRequest']),
@@ -270,6 +271,140 @@ async function safeRunPayload(api: WrightTestApi, run: RunPayload) {
   }, secrets);
 }
 
+type KnowledgeListPayload = { items?: Array<{ id: string; name: string }> };
+
+type KnowledgePayload = {
+  id?: string | null;
+  knowledge?: { name?: string; pages?: RequirementPage[]; globalAssertionRules?: string[] };
+  document?: { name?: string; pages?: RequirementPage[]; globalAssertionRules?: string[] };
+};
+
+/**
+ * Requirements and templates share one resolution rule: an explicit ID wins, a name must match, and an
+ * ambiguous project has to be disambiguated instead of silently picking the first knowledge base.
+ */
+async function resolveKnowledgeId(
+  api: WrightTestApi,
+  projectId: string,
+  options: { knowledgeId?: string; knowledgeName?: string; whenMissing: 'error' | 'null' }
+): Promise<string | null> {
+  if (options.knowledgeId) return options.knowledgeId;
+  const listed = await api.request<KnowledgeListPayload>(`/projects/${encodeURIComponent(projectId)}/knowledge`);
+  const items = Array.isArray(listed.items) ? listed.items : [];
+  if (items.length === 0) {
+    if (options.whenMissing === 'error') {
+      throw new Error('No knowledge base is saved in this project. Create or import one first.');
+    }
+    return null;
+  }
+  if (options.knowledgeName) {
+    const wanted = options.knowledgeName;
+    const match = items.find((item) => item.name === wanted)
+      ?? items.find((item) => item.name.toLowerCase() === wanted.toLowerCase());
+    if (!match) {
+      const available = items.map((item) => item.name).join(', ') || 'none';
+      throw new Error(`Knowledge base "${wanted}" not found. Available knowledge bases: ${available}`);
+    }
+    return match.id;
+  }
+  if (items.length > 1) {
+    const available = items.map((item) => item.name).join(', ');
+    throw new Error(`Multiple knowledge bases exist. Pass knowledgeId or knowledgeName. Available: ${available}`);
+  }
+  return items[0].id;
+}
+
+async function loadKnowledgeForRequirement(
+  api: WrightTestApi,
+  projectId: string,
+  options: { knowledgeId?: string; knowledgeName?: string }
+) {
+  const knowledgeId = await resolveKnowledgeId(api, projectId, { ...options, whenMissing: 'null' });
+  if (!knowledgeId) {
+    return { knowledgeId: null, name: null, pages: [] as RequirementPage[], globalAssertionRules: [] as string[] };
+  }
+  const payload = await api.request<KnowledgePayload>(
+    `/projects/${encodeURIComponent(projectId)}/knowledge/${encodeURIComponent(knowledgeId)}`
+  );
+  const pages = Array.isArray(payload.knowledge?.pages)
+    ? payload.knowledge.pages
+    : Array.isArray(payload.document?.pages) ? payload.document.pages : [];
+  return {
+    knowledgeId,
+    name: payload.knowledge?.name ?? payload.document?.name ?? null,
+    pages,
+    globalAssertionRules: Array.isArray(payload.knowledge?.globalAssertionRules)
+      ? payload.knowledge.globalAssertionRules
+      : Array.isArray(payload.document?.globalAssertionRules) ? payload.document.globalAssertionRules : []
+  };
+}
+
+async function loadKnowledgeChecks(api: WrightTestApi, projectId: string, knowledgeId: string) {
+  const payload = await api.request<{ items?: Array<{ testId?: string; featureId?: string }> } | Array<{ testId?: string; featureId?: string }>>(
+    `/projects/${encodeURIComponent(projectId)}/knowledge/${encodeURIComponent(knowledgeId)}/checks`
+  );
+  const items = Array.isArray(payload) ? payload : Array.isArray(payload.items) ? payload.items : [];
+  return items
+    .filter((item): item is { testId: string; featureId: string } =>
+      typeof item?.testId === 'string' && typeof item?.featureId === 'string')
+    .map((item) => ({ testId: item.testId, featureId: item.featureId }));
+}
+
+const RequirementAnalysisFields = {
+  projectId: z.string().min(1),
+  knowledgeId: z.string().min(1).optional(),
+  knowledgeName: z.string().min(1).optional(),
+  maxChecks: z.number().int().min(1).max(5).optional()
+};
+
+function analyzeForTools(input: {
+  requirement: string;
+  pages: RequirementPage[];
+  knowledgeId: string | null;
+  knowledgeName: string | null;
+  globalAssertionRules: string[];
+  existingChecks: Array<{ testId: string; featureId: string }>;
+  maxChecks: number;
+}) {
+  const analysis = analyzeRequirement({
+    requirement: input.requirement,
+    pages: input.pages,
+    existingChecks: input.existingChecks
+  });
+  const featureCount = input.pages.reduce((total, page) => total + (Array.isArray(page.features) ? page.features.length : 0), 0);
+  const limitedMatches = analysis.matches.slice(0, input.maxChecks);
+  const matchedButInvalid = analysis.matches.filter((match) => !match.valid).length;
+
+  return {
+    knowledge: input.knowledgeId
+      ? {
+          id: input.knowledgeId,
+          name: input.knowledgeName,
+          pages: input.pages.length,
+          features: featureCount,
+          globalAssertionRules: input.globalAssertionRules
+        }
+      : null,
+    matches: limitedMatches.map((match) => ({
+      ...match,
+      nextAction: match.existingCheckId ? 'refresh_existing_check' : 'create_from_template'
+    })),
+    truncatedMatches: Math.max(0, analysis.matches.length - limitedMatches.length),
+    invalidMatches: matchedButInvalid,
+    uncoveredSegments: analysis.unmatchedSegments,
+    coverage: { matchedSegments: analysis.matchedSegments, totalSegments: analysis.totalSegments },
+    limits: { maxChecks: input.maxChecks },
+    nextActions: [
+      ...limitedMatches.map((match) =>
+        match.existingCheckId
+          ? `pass overwrite: true to refresh the existing check ${match.existingCheckId} for feature ${match.featureId}`
+          : `create_from_template:${match.featureId}`),
+      ...analysis.unmatchedSegments.slice(0, 3).map((segment) => `explore_with_browser: ${segment}`),
+      ...(input.knowledgeId ? [] : ['import a knowledge base or pass knowledgeId to reuse templates'])
+    ]
+  };
+}
+
 export function registerWrightTestTools(server: McpServer, api: WrightTestApi) {
   server.registerTool('list_database_connections', {
     description: `List safe database connection metadata in a project. Passwords and encrypted credentials are never returned. Requires ${READ_ROLES}.`,
@@ -407,7 +542,7 @@ export function registerWrightTestTools(server: McpServer, api: WrightTestApi) {
   });
 
   server.registerTool('create_checks_from_knowledge', {
-    description: `Create project checks from knowledge-base feature templates and link them back to their source feature. Invalid templates are skipped; existing checks are only updated when overwrite is true. Requires ${WRITE_ROLES}.`,
+    description: `Create project checks from knowledge-base feature templates and link them back to their source feature. Invalid templates are skipped; existing checks are only updated when overwrite is true. With verify=true every created or updated check is validated immediately and a unique locator suggestion is written back. Requires ${WRITE_ROLES}.`,
     inputSchema: {
       projectId: z.string().min(1),
       knowledgeId: z.string().min(1).optional(),
@@ -415,7 +550,8 @@ export function registerWrightTestTools(server: McpServer, api: WrightTestApi) {
       pageId: z.string().min(1).optional(),
       featureIds: z.array(z.string().min(1)).optional(),
       environmentId: z.string().min(1).optional(),
-      overwrite: z.boolean().optional()
+      overwrite: z.boolean().optional(),
+      verify: z.boolean().optional()
     }
   }, async ({ projectId, knowledgeId, knowledgeName, ...payload }) => {
     try {
@@ -446,6 +582,142 @@ export function registerWrightTestTools(server: McpServer, api: WrightTestApi) {
         method: 'POST',
         body: jsonBody(payload)
       }));
+    } catch (error) { return fail(error); }
+  });
+
+  server.registerTool('analyze_requirement', {
+    description: `Map a requirement, PRD excerpt, or page description onto the project knowledge base without creating or changing anything. Returns the matched page/feature templates with the terms that matched, the existing check generated from each feature, and the requirement segments no template covers, which therefore need browser exploration. Requires ${READ_ROLES}.`,
+    inputSchema: {
+      ...RequirementAnalysisFields,
+      requirement: z.string().min(1).max(20000)
+    }
+  }, async ({ projectId, requirement, knowledgeId, knowledgeName, maxChecks }) => {
+    try {
+      const project = await api.request<ProjectSummary>(`/projects/${encodeURIComponent(projectId)}`);
+      const knowledge = await loadKnowledgeForRequirement(api, projectId, { knowledgeId, knowledgeName });
+      const existingChecks = knowledge.knowledgeId
+        ? await loadKnowledgeChecks(api, projectId, knowledge.knowledgeId)
+        : [];
+      const analysis = analyzeForTools({
+        requirement,
+        pages: knowledge.pages,
+        knowledgeId: knowledge.knowledgeId,
+        knowledgeName: knowledge.name,
+        globalAssertionRules: knowledge.globalAssertionRules,
+        existingChecks,
+        maxChecks: maxChecks ?? 5
+      });
+      return result({ project: projectView(project), ...analysis });
+    } catch (error) { return fail(error); }
+  });
+
+  server.registerTool('generate_checks_from_requirement', {
+    description: `Create checks from a requirement in one call. Resolves the knowledge base, matches the requirement text to feature templates when featureIds are not passed, materializes at most five checks, can verify each created or updated check immediately, and can group them into a Suite. Returns the analysis, the materialize summary, and the Suite. Requires ${WRITE_ROLES}.`,
+    inputSchema: {
+      ...RequirementAnalysisFields,
+      requirement: z.string().min(1).max(20000).optional(),
+      pageId: z.string().min(1).optional(),
+      featureIds: z.array(z.string().min(1)).min(1).optional(),
+      environmentId: z.string().min(1).optional(),
+      overwrite: z.boolean().optional(),
+      verify: z.boolean().optional(),
+      createSuite: z.boolean().optional(),
+      suiteName: z.string().min(1).max(100).optional()
+    }
+  }, async ({ projectId, requirement, knowledgeId, knowledgeName, pageId, featureIds, environmentId, overwrite, verify, createSuite, suiteName, maxChecks }) => {
+    try {
+      const maxCheckCount = maxChecks ?? 5;
+      const knowledge = await loadKnowledgeForRequirement(api, projectId, { knowledgeId, knowledgeName });
+      if (!knowledge.knowledgeId) {
+        throw new Error('No knowledge base is saved in this project. Create or import one first.');
+      }
+
+      let analysis: ReturnType<typeof analyzeForTools> | null = null;
+      let targetFeatureIds = featureIds ?? [];
+      if (targetFeatureIds.length === 0) {
+        if (!requirement) throw new Error('Pass a requirement or at least one featureId.');
+        const existingChecks = await loadKnowledgeChecks(api, projectId, knowledge.knowledgeId);
+        analysis = analyzeForTools({
+          requirement,
+          pages: knowledge.pages,
+          knowledgeId: knowledge.knowledgeId,
+          knowledgeName: knowledge.name,
+          globalAssertionRules: knowledge.globalAssertionRules,
+          existingChecks,
+          maxChecks: maxCheckCount
+        });
+        targetFeatureIds = analysis.matches.filter((match) => match.valid).map((match) => match.featureId);
+        targetFeatureIds = targetFeatureIds.filter((id, index) => targetFeatureIds.indexOf(id) === index).slice(0, maxCheckCount);
+      }
+
+      if (targetFeatureIds.length === 0) {
+        return result({
+          ...(analysis ? { analysis } : {}),
+          featureIds: [],
+          materialize: null,
+          suite: null,
+          note: 'No knowledge feature matched the requirement. Explore the page with browser tools, extend the knowledge base, or pass featureIds explicitly.'
+        });
+      }
+
+      const materialized = await api.request<{
+        items?: Array<Record<string, unknown>>;
+        summary?: Record<string, unknown>;
+        verification?: unknown;
+      }>(`/projects/${encodeURIComponent(projectId)}/knowledge/${encodeURIComponent(knowledge.knowledgeId)}/materialize`, {
+        method: 'POST',
+        body: jsonBody({
+          ...(pageId ? { pageId } : {}),
+          featureIds: targetFeatureIds,
+          ...(environmentId ? { environmentId } : {}),
+          ...(overwrite === undefined ? {} : { overwrite }),
+          ...(verify === undefined ? {} : { verify })
+        })
+      });
+
+      const items = Array.isArray(materialized.items) ? materialized.items : [];
+      const createdTestIds = items
+        .filter((item) => (item.status === 'created' || item.status === 'updated') && typeof item.testId === 'string')
+        .map((item) => item.testId as string);
+
+      let suite: { id: unknown; name: string; checkIds: string[] } | null = null;
+      if (createSuite && createdTestIds.length > 0) {
+        const resolvedSuiteName = suiteName ?? `${knowledge.name ?? 'Requirement'} suite`;
+        const created = await api.request<Record<string, unknown>>(`/projects/${encodeURIComponent(projectId)}/suites`, {
+          method: 'POST',
+          body: jsonBody({
+            name: resolvedSuiteName,
+            testIds: createdTestIds,
+            executionMode: 'INDEPENDENT',
+            executionConfig: { orderedTestIds: createdTestIds, mappings: [], dataCaseIndexes: {} }
+          })
+        });
+        suite = { id: created.id, name: typeof created.name === 'string' ? created.name : resolvedSuiteName, checkIds: createdTestIds };
+      }
+
+      return result({
+        ...(analysis ? { analysis } : {}),
+        featureIds: targetFeatureIds,
+        materialize: {
+          summary: materialized.summary ?? null,
+          items: items.map((item) => ({
+            featureId: item.featureId,
+            featureName: item.featureName,
+            testId: item.testId,
+            status: item.status,
+            issueCodes: Array.isArray(item.issues)
+              ? item.issues
+                  .map((issue) => (issue && typeof issue === 'object' ? (issue as { code?: unknown }).code : undefined))
+                  .filter((code): code is string => typeof code === 'string')
+              : [],
+            verificationStatus: item.verification && typeof item.verification === 'object'
+              ? (item.verification as { status?: unknown }).status ?? null
+              : null
+          })),
+          verification: materialized.verification ?? null
+        },
+        suite
+      });
     } catch (error) { return fail(error); }
   });
 
@@ -538,6 +810,15 @@ export function registerWrightTestTools(server: McpServer, api: WrightTestApi) {
   }, async ({ checkId, environmentId, dataCaseIndex }) => {
     try { return result(await api.request(`/tests/${encodeURIComponent(checkId)}/run`, { method: 'POST', body: jsonBody({ environmentId, dataCaseIndex }) })); }
     catch (error) { return fail(error); }
+  });
+
+  server.registerTool('auto_repair_check', {
+    description: `Repair a failing check's locators on the backend and queue a new run. Requires ${WRITE_ROLES}. Only a not-found or ambiguous locator whose unique suggestion differs from the current selector is rewritten; an action that failed on a resolved element is reported as a likely product defect and the check is left unchanged. Returns repaired, already_passed, busy, no_suggestion, validation_failed, max_attempts_reached, likely_product_defect, or data_case_required.`,
+    inputSchema: { checkId: z.string().min(1), environmentId: z.string().optional(), maxAttempts: z.number().int().min(1).max(5).optional() }
+  }, async ({ checkId, environmentId, maxAttempts }) => {
+    try {
+      return result(await api.request(`/tests/${encodeURIComponent(checkId)}/auto-repair`, { method: 'POST', body: jsonBody({ environmentId, maxAttempts }) }));
+    } catch (error) { return fail(error); }
   });
 
   server.registerTool('run_suite', {

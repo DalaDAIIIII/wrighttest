@@ -30,13 +30,14 @@ async function connectedClient(fetchImpl: typeof fetch) {
 test('MCP initializes and lists project, browser, and safe database metadata tools', async () => {
   const { client, server } = await connectedClient(async () => new Response('[]', { status: 200 }));
   const listed = await client.listTools();
-  assert.equal(listed.tools.length, 35);
+  assert.equal(listed.tools.length, 38);
   assert.deepEqual(new Set(listed.tools.map((tool) => tool.name)), new Set([
     'list_projects', 'get_project', 'create_project', 'update_project',
     'list_project_knowledge', 'get_project_knowledge', 'create_checks_from_knowledge',
+    'analyze_requirement', 'generate_checks_from_requirement',
     'list_checks', 'get_check', 'create_check', 'update_check',
     'list_suites', 'create_suite', 'add_check_to_suite',
-    'run_check', 'run_suite', 'get_suite_run', 'cancel_suite_run', 'get_run_status', 'get_run_results',
+    'run_check', 'auto_repair_check', 'run_suite', 'get_suite_run', 'cancel_suite_run', 'get_run_status', 'get_run_results',
     'browser_start', 'browser_navigate', 'browser_snapshot', 'browser_click', 'browser_fill', 'browser_select', 'browser_screenshot', 'browser_wait', 'browser_close',
     'list_database_connections', 'get_database_connection',
     'list_project_variables', 'create_project_variable', 'update_project_variable', 'delete_project_variable'
@@ -200,6 +201,165 @@ test('update_check accepts and forwards a partial patch', async () => {
   assert.equal(requestPath, '/tests/check-1');
   assert.equal(requestMethod, 'PATCH');
   assert.deepEqual(requestBody, { name: 'Renamed check' });
+  await client.close();
+  await server.close();
+});
+
+test('auto_repair_check delegates to the auto-repair route with the requested limits', async () => {
+  let requestPath = '';
+  let requestMethod = '';
+  let requestBody: unknown;
+  const outcome = { status: 'repaired', testId: 'check-1', testRunId: 'run-2', attempts: 1, repairedSteps: [1] };
+  const { client, server } = await connectedClient(async (input, init) => {
+    requestPath = new URL(String(input)).pathname;
+    requestMethod = init?.method ?? 'GET';
+    requestBody = JSON.parse(String(init?.body));
+    return Response.json(outcome, { status: 202 });
+  });
+  const response = await client.callTool({
+    name: 'auto_repair_check',
+    arguments: { checkId: 'check-1', environmentId: 'env-1', maxAttempts: 1 }
+  });
+  assert.equal(response.isError, undefined);
+  assert.equal(requestPath, '/tests/check-1/auto-repair');
+  assert.equal(requestMethod, 'POST');
+  assert.deepEqual(requestBody, { environmentId: 'env-1', maxAttempts: 1 });
+  assert.match(firstText(response), /"status":"repaired"/);
+  await client.close();
+  await server.close();
+});
+
+test('analyze_requirement matches knowledge templates and reports uncovered requirement parts', async () => {
+  const { client, server } = await connectedClient(async (input) => {
+    const path = new URL(String(input)).pathname;
+    if (path === '/projects/p1') {
+      return Response.json({ id: 'p1', name: 'ERP', currentUserRole: 'EDITOR' });
+    }
+    if (path === '/projects/p1/knowledge') {
+      return Response.json({ items: [{ id: 'k1', name: 'ERP knowledge' }] });
+    }
+    if (path === '/projects/p1/knowledge/k1') {
+      return Response.json({
+        id: 'k1',
+        knowledge: {
+          name: 'ERP knowledge',
+          globalAssertionRules: ['No console errors'],
+          pages: [{
+            id: 'pg1', name: 'Orders',
+            features: [
+              { id: 'f1', name: 'Create order', aliases: ['新建订单'], template: { steps: [{ action: 'goto' }, { action: 'assertVisible' }] }, validation: { valid: true } },
+              { id: 'f2', name: 'Delete order', aliases: ['删除订单'], validation: { valid: false } }
+            ]
+          }]
+        }
+      });
+    }
+    if (path === '/projects/p1/knowledge/k1/checks') {
+      return Response.json({ items: [{ testId: 't1', featureId: 'f1' }] });
+    }
+    throw new Error(`unexpected path ${path}`);
+  });
+
+  const response = await client.callTool({
+    name: 'analyze_requirement',
+    arguments: { projectId: 'p1', requirement: '新建订单后应在列表中看到订单；登录失败应提示错误' }
+  });
+  assert.equal(response.isError, undefined);
+  const text = firstText(response);
+  assert.match(text, /"featureId":"f1"/);
+  assert.match(text, /"existingCheckId":"t1"/);
+  assert.match(text, /"nextAction":"refresh_existing_check"/);
+  assert.match(text, /"templateSteps":2/);
+  assert.match(text, /explore_with_browser/);
+  assert.doesNotMatch(text, /"featureId":"f2"/);
+  await client.close();
+  await server.close();
+});
+
+test('generate_checks_from_requirement materializes matched features and groups them into a Suite', async () => {
+  const calls: Array<{ path: string; method: string; body: any }> = [];
+  const { client, server } = await connectedClient(async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    calls.push({ path, method: init?.method ?? 'GET', body });
+    if (path === '/projects/p1/knowledge') {
+      return Response.json({ items: [{ id: 'k1', name: 'ERP knowledge' }] });
+    }
+    if (path === '/projects/p1/knowledge/k1') {
+      return Response.json({
+        id: 'k1',
+        knowledge: {
+          name: 'ERP knowledge',
+          pages: [{
+            id: 'pg1', name: 'Orders',
+            features: [
+              { id: 'f1', name: 'Create order', aliases: ['新建订单'], template: { steps: [{ action: 'goto' }] }, validation: { valid: true } },
+              { id: 'f2', name: 'Broken', aliases: ['坏模板'], validation: { valid: false } }
+            ]
+          }]
+        }
+      });
+    }
+    if (path === '/projects/p1/knowledge/k1/checks') {
+      return Response.json({ items: [] });
+    }
+    if (path === '/projects/p1/knowledge/k1/materialize') {
+      return Response.json({
+        items: [
+          { featureId: 'f1', featureName: 'Create order', testId: 't1', status: 'created', verification: { status: 'repaired' } },
+          { featureId: 'f2', featureName: 'Broken', testId: null, status: 'skipped', issues: [{ code: 'invalid_template' }] }
+        ],
+        summary: { created: 1, updated: 0, skipped: 1 }
+      });
+    }
+    if (path === '/projects/p1/suites') {
+      return Response.json({ id: 'suite-1', name: body.name });
+    }
+    throw new Error(`unexpected path ${path}`);
+  });
+
+  const response = await client.callTool({
+    name: 'generate_checks_from_requirement',
+    arguments: { projectId: 'p1', requirement: '新建订单', verify: true, createSuite: true }
+  });
+  assert.equal(response.isError, undefined);
+
+  const materializeCall = calls.find((call) => call.path === '/projects/p1/knowledge/k1/materialize');
+  assert.deepEqual(materializeCall?.body, { featureIds: ['f1'], verify: true });
+  const suiteCall = calls.find((call) => call.path === '/projects/p1/suites');
+  assert.equal(suiteCall?.method, 'POST');
+  assert.deepEqual(suiteCall?.body.testIds, ['t1']);
+  assert.equal(suiteCall?.body.executionMode, 'INDEPENDENT');
+
+  const text = firstText(response);
+  assert.match(text, /"verificationStatus":"repaired"/);
+  assert.match(text, /"issueCodes":\["invalid_template"\]/);
+  assert.match(text, /"id":"suite-1"/);
+  assert.match(text, /"summary":\{"created":1,"updated":0,"skipped":1\}/);
+  await client.close();
+  await server.close();
+});
+
+test('generate_checks_from_requirement reports an unmatched requirement instead of creating checks', async () => {
+  const calls: string[] = [];
+  const { client, server } = await connectedClient(async (input, init) => {
+    const path = new URL(String(input)).pathname;
+    calls.push(`${init?.method ?? 'GET'} ${path}`);
+    if (path === '/projects/p1/knowledge') return Response.json({ items: [{ id: 'k1', name: 'ERP knowledge' }] });
+    if (path === '/projects/p1/knowledge/k1') {
+      return Response.json({ id: 'k1', knowledge: { name: 'ERP', pages: [{ id: 'pg1', name: 'Orders', features: [{ id: 'f1', name: 'Create order', validation: { valid: true } }] }] } });
+    }
+    if (path === '/projects/p1/knowledge/k1/checks') return Response.json({ items: [] });
+    throw new Error(`unexpected path ${path}`);
+  });
+
+  const response = await client.callTool({
+    name: 'generate_checks_from_requirement',
+    arguments: { projectId: 'p1', requirement: '导出的报表需要支持按月份筛选' }
+  });
+  assert.equal(response.isError, undefined);
+  assert.match(firstText(response), /No knowledge feature matched the requirement/);
+  assert.equal(calls.some((call) => call.includes('/materialize')), false);
   await client.close();
   await server.close();
 });

@@ -9,6 +9,7 @@ import { buildDataCaseSnapshot, getTestDataCases } from '../utils/test-data';
 import { isSecretVariableName } from '../utils/variable-context';
 import { decryptRunVariablesSnapshot } from '../services/project-variable-crypto';
 import { openArtifact, parseByteRange, resolveArtifactPath } from '../services/artifact-path';
+import { resolveEffectiveRunEnvironmentId } from '../utils/run-environment';
 
 const TRACES_DIR = path.resolve(process.env.TRACES_DIR || './traces');
 const SCREENSHOTS_DIR = path.resolve(process.env.SCREENSHOTS_DIR || './screenshots');
@@ -229,11 +230,17 @@ export async function runRoutes(fastify: FastifyInstance) {
       }
     }
 
+    const environmentId = await resolveEffectiveRunEnvironmentId({
+      projectId: test.projectId,
+      requestedEnvironmentId: body.data.environmentId,
+      testEnvironmentId: test.environmentId
+    });
+
     const run = await prisma.testRun.create({
       data: {
         testId: test.id,
         status: 'PENDING',
-        environmentId: body.data.environmentId,
+        environmentId,
         ...(dataCaseSnapshot ? { ...dataCaseSnapshot, dataCaseVariables: dataCaseSnapshot.dataCaseVariables as Prisma.InputJsonValue } : {})
       }
     });
@@ -276,6 +283,12 @@ export async function runRoutes(fastify: FastifyInstance) {
       }
     }
 
+    const environmentId = await resolveEffectiveRunEnvironmentId({
+      projectId: test.projectId,
+      requestedEnvironmentId: body.data.environmentId,
+      testEnvironmentId: test.environmentId
+    });
+
     const testDataCases = getTestDataCases(test.testData);
     if (testDataCases.length === 0) {
       return reply.status(400).send({ error: 'This test does not have test data cases.' });
@@ -293,7 +306,7 @@ export async function runRoutes(fastify: FastifyInstance) {
       const batch = await tx.testRunBatch.create({
         data: {
           testId: test.id,
-          environmentId: body.data.environmentId,
+          environmentId,
           totalCases: enabledCases.length
         }
       });
@@ -305,7 +318,7 @@ export async function runRoutes(fastify: FastifyInstance) {
           data: {
             testId: test.id,
             status: 'PENDING',
-            environmentId: body.data.environmentId,
+            environmentId,
             batchId: batch.id,
             batchOrder,
             ...dataCaseSnapshot,

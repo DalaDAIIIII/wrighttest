@@ -15,6 +15,8 @@ import { resolveLocator } from '../utils/locator';
 import { isSecretVariableName, VariableContext, VariableEngineError } from '../utils/variable-context';
 import { completeSuiteChild, expireSuiteHandoffs, recoverSuiteRuns } from '../services/suite-runner';
 import { notifyRunResult } from '../services/notifier';
+import { classifyFailureKind, type FailureKind } from '../services/failure-kind';
+import { scheduleAutoRepairForRun } from '../services/auto-repair-guard';
 import { getBrowserName, launchChromium } from '../utils/browser';
 import { hasAssertionSteps, validateStepRequirements } from '../utils/step-validation';
 import {
@@ -186,6 +188,7 @@ type RunStepResult = {
   durationMs: number;
   screenshot?: string | null;
   error?: string | null;
+  failureKind?: FailureKind;
   database?: SqlExecutionSummary;
   http?: HttpExecutionSummary;
   generated?: { variableName: string; generator: string; secret: boolean; value?: string | number | boolean };
@@ -560,6 +563,7 @@ async function runTest(job: Job<TestJobData>) {
           durationMs: Date.now() - stepStartedAt,
           screenshot,
           error: stepError?.message ?? null,
+          ...(stepError ? { failureKind: classifyFailureKind(stepError.message) } : {}),
           ...(stepError instanceof VariableEngineError ? {
             variableError: {
               code: stepError.code,
@@ -663,6 +667,12 @@ async function runTest(job: Job<TestJobData>) {
   await updateBatchAfterRun(testRunId).catch((batchError) => {
     console.error(`[Worker] Failed to update batch for test run ${testRunId}:`, batchError);
   });
+
+  if (finalRun && !isAuthRefresh) {
+    await scheduleAutoRepairForRun(finalRun).catch((repairError) => {
+      console.error(`[Worker] Failed to schedule an automatic repair for test run ${testRunId}:`, repairError);
+    });
+  }
 
   if (runError) {
     throw runError;

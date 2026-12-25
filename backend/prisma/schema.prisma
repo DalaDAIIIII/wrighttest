@@ -8,21 +8,26 @@ datasource db {
 }
 
 model Project {
-  id                  String                @id @default(cuid())
-  name                String
-  createdAt           DateTime              @default(now())
-  updatedAt           DateTime              @updatedAt
-  tests               Test[]
-  environments        Environment[]
-  channels            NotificationChannel[]
-  suites              Suite[]
-  suiteRuns           SuiteRun[]
-  schedules           Schedule[]
-  members             ProjectMember[]
-  authStates          ProjectAuthState[]
-  databaseConnections DatabaseConnection[]
-  variables           ProjectVariable[]
-  knowledgeBases      ProjectKnowledge[]
+  id                   String                @id @default(cuid())
+  name                 String
+  defaultEnvironmentId String?
+  autoRepairOnFailure  Boolean               @default(true)
+  createdAt            DateTime              @default(now())
+  updatedAt            DateTime              @updatedAt
+  defaultEnvironment   Environment?          @relation("ProjectDefaultEnvironment", fields: [defaultEnvironmentId], references: [id], onDelete: SetNull)
+  tests                Test[]
+  environments         Environment[]
+  channels             NotificationChannel[]
+  suites               Suite[]
+  suiteRuns            SuiteRun[]
+  schedules            Schedule[]
+  members              ProjectMember[]
+  authStates           ProjectAuthState[]
+  databaseConnections  DatabaseConnection[]
+  variables            ProjectVariable[]
+  knowledgeBases       ProjectKnowledge[]
+
+  @@index([defaultEnvironmentId])
 }
 
 model User {
@@ -71,6 +76,7 @@ model Test {
   url                      String
   device                   String?
   steps                    Json               @default("[]")
+  stepsRevision            Int                @default(0)
   testData                 Json               @default("[]")
   environmentId            String?
   useProjectAuthentication Boolean            @default(true)
@@ -85,6 +91,21 @@ model Test {
   runBatches               TestRunBatch[]
   schedules                Schedule[]
   authProfiles             ProjectAuthState[] @relation("AuthCheck")
+  stepRevisions            StepRevision[]
+}
+
+/// Audit trail for every rewrite of Test.steps so an automatic repair can be rolled back.
+model StepRevision {
+  id        String   @id @default(cuid())
+  testId    String
+  test      Test     @relation(fields: [testId], references: [id], onDelete: Cascade)
+  revision  Int
+  source    String
+  steps     Json
+  createdAt DateTime @default(now())
+
+  @@unique([testId, revision])
+  @@index([testId, createdAt])
 }
 
 model TestRun {
@@ -114,6 +135,8 @@ model TestRun {
   totalSteps             Int?
   environmentId          String?
   scheduleId             String?
+  repairOfRunId          String?
+  autoRepairCount        Int               @default(0)
   testId                 String
   test                   Test              @relation(fields: [testId], references: [id], onDelete: Cascade)
   environment            Environment?      @relation(fields: [environmentId], references: [id])
@@ -125,6 +148,7 @@ model TestRun {
   @@unique([suiteRunId, suiteOrder])
   @@index([authStateId])
   @@index([suiteRunId, suiteOrder])
+  @@index([repairOfRunId])
 }
 
 model TestRunBatch {
@@ -210,17 +234,18 @@ model Schedule {
 }
 
 model Environment {
-  id         String             @id @default(cuid())
-  name       String
-  projectId  String
-  project    Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
-  variables  Json               @default("{}")
-  tests      Test[]
-  runs       TestRun[]
-  schedules  Schedule[]
-  authStates ProjectAuthState[]
-  createdAt  DateTime           @default(now())
-  updatedAt  DateTime           @updatedAt
+  id                 String             @id @default(cuid())
+  name               String
+  projectId          String
+  project            Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  variables          Json               @default("{}")
+  tests              Test[]
+  runs               TestRun[]
+  schedules          Schedule[]
+  authStates         ProjectAuthState[]
+  defaultForProjects Project[]          @relation("ProjectDefaultEnvironment")
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
 }
 
 model ProjectVariable {

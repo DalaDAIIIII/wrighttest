@@ -1,6 +1,7 @@
 import type { Prisma, TestRun } from '@prisma/client';
 import prisma from '../prisma';
 import { resolveBrowserUrl } from '../utils/runtime-url';
+import { describeFailureCause, resolveFailureKind } from './failure-kind';
 
 interface TelegramConfig {
   botToken: string;
@@ -185,6 +186,7 @@ function buildFailedMessage(run: TestRun & { currentStep?: number | null; stepRe
   const failedStepAction = formatStepAction(failedStep?.action);
   const shortErrorSource = failedStep?.error || run.error || 'Unknown error';
   const shortError = truncateText(normalizeWhitespace(shortErrorSource), 300);
+  const suspectedCause = describeFailureCause(resolveFailureKind(stepResults, run.error));
 
   const lines = [
     '❌ Check failed',
@@ -193,6 +195,7 @@ function buildFailedMessage(run: TestRun & { currentStep?: number | null; stepRe
     `Check: ${testName}`,
     `Failed step: ${failedStepNumber ? `Step ${failedStepNumber} — ${failedStepAction}` : failedStepAction}`,
     `Error: ${shortError}`,
+    ...(suspectedCause ? [`Suspected cause: ${suspectedCause}`] : []),
     '',
     `Duration: ${formatDuration(run.durationMs)}`
   ];
