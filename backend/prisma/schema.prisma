@@ -12,6 +12,8 @@ model Project {
   name                 String
   defaultEnvironmentId String?
   autoRepairOnFailure  Boolean               @default(true)
+  // Retention window for run history and its artifacts. Null falls back to RUN_RETENTION_DAYS, 0 keeps them forever.
+  runRetentionDays     Int?
   createdAt            DateTime              @default(now())
   updatedAt            DateTime              @updatedAt
   defaultEnvironment   Environment?          @relation("ProjectDefaultEnvironment", fields: [defaultEnvironmentId], references: [id], onDelete: SetNull)

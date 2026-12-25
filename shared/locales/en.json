@@ -622,6 +622,18 @@
   ,"projectSettings.defaultDevice": "Default device"
   ,"projectSettings.autoRepairOnFailure": "Repair locators automatically after a failure"
   ,"projectSettings.autoRepairOnFailureHint": "When a check fails because a selector matches nothing or too many elements, WrightTest rewrites the step and reruns it once. Every rewrite is kept in the step history."
+  ,"projectSettings.runRetention": "Run history retention"
+  ,"projectSettings.runRetentionForever": "Keep runs forever"
+  ,"projectSettings.runRetentionOption": "Delete runs older than {{days}} days"
+  ,"projectSettings.runRetentionHint": "Expired runs are removed together with their screenshots and traces. Failed runs are kept twice as long, and files that no longer belong to any run are always cleaned up."
+  ,"projectSettings.artifactUsage": "{{runs}} runs · {{files}} files · {{size}}"
+  ,"projectSettings.artifactUsageUnavailable": "Artifact usage is unavailable."
+  ,"projectSettings.artifactsClean": "Clean up artifacts"
+  ,"projectSettings.artifactsCleanTitle": "Delete expired run artifacts?"
+  ,"projectSettings.artifactsCleanDescription": "{{files}} file(s) ({{size}}) will be deleted, including runs that passed their retention window and files whose runs no longer exist."
+  ,"projectSettings.artifactsCleaned": "Deleted {{files}} file(s)."
+  ,"projectSettings.artifactsNothingToClean": "Nothing to clean up right now."
+  ,"projectSettings.artifactsCleanFailed": "Artifact cleanup failed."
   ,"projectSettings.save": "Save changes"
   ,"projectSettings.reset": "Reset"
   ,"projectSettings.savedToast": "Project settings saved"
@@ -758,6 +770,10 @@
   "runResult.autoRepair.likely_product_defect": "The element was found but the action failed; this looks like a product defect, so the check was left unchanged.",
   "runResult.autoRepair.data_case_required": "This check is data-driven; run it with a test data case before repairing.",
   "runResult.autoRepair.failed": "Automatic repair could not be started.",
+  "runResult.deleteTitle": "Delete this run?",
+  "runResult.deleteDescription": "The run, its screenshots and its trace will be removed. This cannot be undone.",
+  "runResult.deleted": "Run deleted.",
+  "runResult.deleteFailed": "Could not delete this run.",
   "runBatch.starting": "Starting",
   "runBatch.waiting": "Waiting",
   "runBatch.completed": "Completed",

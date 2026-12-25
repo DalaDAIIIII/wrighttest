@@ -170,7 +170,12 @@ export const deleteProject = (id: string) =>
 
 export const updateProject = (
   id: string,
-  data: { name?: string; defaultEnvironmentId?: string | null; autoRepairOnFailure?: boolean }
+  data: {
+    name?: string;
+    defaultEnvironmentId?: string | null;
+    autoRepairOnFailure?: boolean;
+    runRetentionDays?: number | null;
+  }
 ) => api.patch<Project>(`/projects/${id}`, data).then((r) => r.data);
 
 export const getProject = (id: string) =>
@@ -443,6 +448,50 @@ export const getRunBatch = (batchId: string) =>
 
 export const getTestRuns = (testId: string) =>
   api.get<TestRun[]>(`/tests/${testId}/runs`).then((r) => r.data);
+
+export const deleteRun = (runId: string) =>
+  api.delete<{ deleted: boolean; deletedFiles: number; freedBytes: number }>(`/runs/${runId}`).then((r) => r.data);
+
+export const deleteTestRuns = (testId: string, keep = 20) =>
+  api.delete<{ deleted: number; deletedFiles: number; freedBytes: number; kept: number; skipped: number }>(
+    `/tests/${testId}/runs`,
+    { params: { keep } }
+  ).then((r) => r.data);
+
+export type ArtifactUsage = {
+  runs: number;
+  screenshots: { files: number; bytes: number };
+  traces: { files: number; bytes: number };
+  validationTraces: { files: number; bytes: number };
+  totalBytes: number;
+};
+
+export type ArtifactSweepResult = {
+  dryRun: boolean;
+  cutoff: string | null;
+  scannedRuns: number;
+  deletedRuns: number;
+  deletedFiles: number;
+  freedBytes: number;
+  errors: string[];
+};
+
+export const getProjectArtifactUsage = (projectId: string) =>
+  api.get<{ project: ArtifactUsage; retentionDays: number; runRetentionDays: number | null }>(
+    `/projects/${projectId}/artifacts/usage`
+  ).then((r) => r.data);
+
+export const sweepProjectArtifacts = (
+  projectId: string,
+  data: { days?: number; dryRun?: boolean; orphansOnly?: boolean } = {}
+) => api.post<{
+  dryRun: boolean;
+  retentionDays: number;
+  retentionDisabled: boolean;
+  orphans: ArtifactSweepResult;
+  expired: ArtifactSweepResult | null;
+  usage: ArtifactUsage;
+}>(`/projects/${projectId}/artifacts/sweep`, data).then((r) => r.data);
 
 export const validateTestSteps = (
   projectId: string,

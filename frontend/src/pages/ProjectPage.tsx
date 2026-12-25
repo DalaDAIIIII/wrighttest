@@ -61,8 +61,10 @@ import {
   getProject,
   getProjectMembers,
   getProjectAuthProfiles,
+  getProjectArtifactUsage,
   getSchedules,
   getSuites,
+  sweepProjectArtifacts,
   checkUserExists,
   importTestSpec,
   runSuite,
@@ -101,9 +103,17 @@ import type {
   Schedule,
   Suite
 } from '../types';
+import type { ArtifactUsage } from '../api/client';
 
 const { Content } = Layout;
 const { Title, Text } = Typography;
+
+function formatBytes(bytes: number) {
+  if (!bytes) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  const exponent = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+  return `${(bytes / 1024 ** exponent).toFixed(exponent === 0 ? 0 : 1)} ${units[exponent]}`;
+}
 const APP_TIMEZONE = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 
 type ProjectTabKey = 'overview' | 'checks' | 'suites' | 'runs' | 'schedules' | 'environments' | 'authentication' | 'alerts' | 'settings' | 'members';
@@ -145,6 +155,7 @@ const CRON_PRESETS = [
 ];
 
 const DEFAULT_DEVICE_OPTIONS = getProjectDefaultDeviceOptions();
+const RUN_RETENTION_OPTIONS = [7, 30, 90, 180];
 
 function formatCreatedLabel(value: string) {
   return `Created ${new Date(value).toLocaleDateString(undefined, {
@@ -623,7 +634,12 @@ export default function ProjectPage() {
   const settingsHydratedRef = useRef(false);
   const defaultEnvironmentDirtyRef = useRef(false);
   const autoRepairDirtyRef = useRef(false);
+  const retentionDirtyRef = useRef(false);
   const [projectAutoRepairEnabled, setProjectAutoRepairEnabled] = useState(true);
+  const [projectRunRetentionDays, setProjectRunRetentionDays] = useState(0);
+  const [artifactUsage, setArtifactUsage] = useState<ArtifactUsage | null>(null);
+  const [loadingUsage, setLoadingUsage] = useState(false);
+  const [sweepingArtifacts, setSweepingArtifacts] = useState(false);
   const projectLoadRef = useRef<{ projectId: string; promise: Promise<void> } | null>(null);
 
   const summary = project?.summary;
@@ -688,7 +704,10 @@ export default function ProjectPage() {
     settingsHydratedRef.current = false;
     defaultEnvironmentDirtyRef.current = false;
     autoRepairDirtyRef.current = false;
+    retentionDirtyRef.current = false;
     setProjectAutoRepairEnabled(true);
+    setProjectRunRetentionDays(0);
+    setArtifactUsage(null);
     setProjectDescription('');
     setSavedProjectDescription('');
     setProjectDefaultEnvironmentId(undefined);
@@ -722,6 +741,7 @@ export default function ProjectPage() {
     setProjectDefaultEnvironmentId(nextDefaultEnvironmentId);
     setProjectDefaultDevice(draft?.defaultDevice ?? DEFAULT_DEVICE_OPTIONS[0]);
     setProjectAutoRepairEnabled(project.autoRepairOnFailure ?? true);
+    setProjectRunRetentionDays(project.runRetentionDays ?? 0);
     settingsHydratedRef.current = true;
   }, [environments, project]);
 
@@ -1558,7 +1578,12 @@ export default function ProjectPage() {
     try {
       // The "no default environment" option uses an empty string, which the API rejects; clear it as null.
       const nextDefaultEnvironment = nextDefaultEnvironmentId?.trim() ? nextDefaultEnvironmentId : null;
-      const projectPatch: { name?: string; defaultEnvironmentId?: string | null; autoRepairOnFailure?: boolean } = {};
+      const projectPatch: {
+        name?: string;
+        defaultEnvironmentId?: string | null;
+        autoRepairOnFailure?: boolean;
+        runRetentionDays?: number | null;
+      } = {};
       if (nextName !== project.name) projectPatch.name = nextName;
       if (
         defaultEnvironmentDirtyRef.current &&
@@ -1569,6 +1594,9 @@ export default function ProjectPage() {
       if (autoRepairDirtyRef.current && (project.autoRepairOnFailure ?? true) !== projectAutoRepairEnabled) {
         projectPatch.autoRepairOnFailure = projectAutoRepairEnabled;
       }
+      if (retentionDirtyRef.current && (project.runRetentionDays ?? 0) !== projectRunRetentionDays) {
+        projectPatch.runRetentionDays = projectRunRetentionDays;
+      }
 
       if (Object.keys(projectPatch).length > 0) {
         const updated = await updateProject(project.id, projectPatch);
@@ -1577,6 +1605,7 @@ export default function ProjectPage() {
       }
       defaultEnvironmentDirtyRef.current = false;
       autoRepairDirtyRef.current = false;
+      retentionDirtyRef.current = false;
       writeProjectSettingsDraft(project.id, {
         description: nextDescription,
         defaultDevice: projectDefaultDevice
@@ -1601,10 +1630,67 @@ export default function ProjectPage() {
     defaultEnvironmentDirtyRef.current = false;
     setProjectAutoRepairEnabled(project.autoRepairOnFailure ?? true);
     autoRepairDirtyRef.current = false;
+    setProjectRunRetentionDays(project.runRetentionDays ?? 0);
+    retentionDirtyRef.current = false;
     setProjectDefaultDevice(DEFAULT_DEVICE_OPTIONS[0]);
     setProjectNameError(null);
     setProjectDescriptionError(null);
     message.info(t('projectSettings.resetToast'));
+  };
+
+  const loadArtifactUsage = async () => {
+    if (!projectId) return;
+    setLoadingUsage(true);
+    try {
+      const usage = await getProjectArtifactUsage(projectId);
+      setArtifactUsage(usage.project);
+    } catch {
+      setArtifactUsage(null);
+    } finally {
+      setLoadingUsage(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'settings' && projectId) void loadArtifactUsage();
+    // Usage is only needed while the settings tab is open.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, projectId]);
+
+  const handleSweepArtifacts = async () => {
+    if (!projectId) return;
+    setSweepingArtifacts(true);
+    try {
+      const preview = await sweepProjectArtifacts(projectId, { dryRun: true });
+      const files = preview.orphans.deletedFiles + (preview.expired?.deletedFiles ?? 0);
+      const bytes = preview.orphans.freedBytes + (preview.expired?.freedBytes ?? 0);
+      if (files === 0) {
+        message.info(t('projectSettings.artifactsNothingToClean'));
+        return;
+      }
+
+      confirmModal.confirm({
+        title: t('projectSettings.artifactsCleanTitle'),
+        content: t('projectSettings.artifactsCleanDescription', { files, size: formatBytes(bytes) }),
+        okText: t('common.delete'),
+        okButtonProps: { danger: true },
+        centered: true,
+        onOk: async () => {
+          try {
+            const result = await sweepProjectArtifacts(projectId, {});
+            const deleted = result.orphans.deletedFiles + (result.expired?.deletedFiles ?? 0);
+            setArtifactUsage(result.usage);
+            message.success(t('projectSettings.artifactsCleaned', { files: deleted }));
+          } catch {
+            message.error(t('projectSettings.artifactsCleanFailed'));
+          }
+        }
+      });
+    } catch {
+      message.error(t('projectSettings.artifactsCleanFailed'));
+    } finally {
+      setSweepingArtifacts(false);
+    }
   };
 
   const openDeleteProjectModal = () => {
@@ -2837,6 +2923,51 @@ export default function ProjectPage() {
                               <Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 6 }}>
                                 {t('projectSettings.autoRepairOnFailureHint')}
                               </Text>
+                            </div>
+                          </Col>
+                          <Col xs={24}>
+                            <div>
+                              <Text type="secondary">{t('projectSettings.runRetention')}</Text>
+                              <Select
+                                value={projectRunRetentionDays}
+                                disabled={isViewer}
+                                onChange={(value) => {
+                                  retentionDirtyRef.current = true;
+                                  setProjectRunRetentionDays(value);
+                                }}
+                                style={{ marginTop: 8, width: '100%' }}
+                                options={[
+                                  { value: 0, label: t('projectSettings.runRetentionForever') },
+                                  ...RUN_RETENTION_OPTIONS.map((days) => ({
+                                    value: days,
+                                    label: t('projectSettings.runRetentionOption', { days })
+                                  }))
+                                ]}
+                              />
+                              <Text type="secondary" style={{ fontSize: 12, display: 'block', marginTop: 6 }}>
+                                {t('projectSettings.runRetentionHint')}
+                              </Text>
+                              <Space wrap size={12} style={{ marginTop: 10 }}>
+                                <Text type="secondary" style={{ fontSize: 12 }}>
+                                  {loadingUsage
+                                    ? t('common.loading')
+                                    : artifactUsage
+                                      ? t('projectSettings.artifactUsage', {
+                                        runs: artifactUsage.runs,
+                                        files: artifactUsage.screenshots.files + artifactUsage.traces.files,
+                                        size: formatBytes(artifactUsage.totalBytes)
+                                      })
+                                      : t('projectSettings.artifactUsageUnavailable')}
+                                </Text>
+                                <Button
+                                  size="small"
+                                  onClick={() => void handleSweepArtifacts()}
+                                  loading={sweepingArtifacts}
+                                  disabled={isViewer}
+                                >
+                                  {t('projectSettings.artifactsClean')}
+                                </Button>
+                              </Space>
                             </div>
                           </Col>
                         </Row>

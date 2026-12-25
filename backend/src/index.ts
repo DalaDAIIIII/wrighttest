@@ -21,6 +21,7 @@ import { environmentRoutes } from './routes/environments';
 import { scheduleRoutes } from './routes/schedules';
 import { suiteRoutes } from './routes/suites';
 import { runRoutes } from './routes/runs';
+import { artifactRoutes } from './routes/artifacts';
 import { projectRoutes } from './routes/projects';
 import { webhookRoutes } from './routes/webhooks';
 import { testRoutes } from './routes/tests';
@@ -32,6 +33,7 @@ import { localizationRoutes } from './routes/localization';
 import { createBrowserSessionRoutes } from './routes/browser-sessions';
 import { createHash } from 'node:crypto';
 import { schedulerService } from './services/scheduler';
+import { startArtifactRetentionScheduler } from './services/artifact-retention';
 import { validateRuntimeConfiguration } from './services/runtime-config';
 
 const envCandidates = [
@@ -220,6 +222,7 @@ async function start() {
   await fastify.register(testRoutes);
   await fastify.register(projectAuthRoutes);
   await fastify.register(runRoutes);
+  await fastify.register(artifactRoutes);
   await fastify.register(webhookRoutes);
   await fastify.register(recordingRoutes);
   if (process.env.DISABLE_TEST_WORKER !== '1') {
@@ -228,6 +231,7 @@ async function start() {
     await startKnowledgeRecheckWorker();
   }
   await schedulerService.loadAll();
+  startArtifactRetentionScheduler();
 
   fastify.get('/health', async () => ({ status: 'ok', port }));
 

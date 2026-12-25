@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.4.2 - 2026-12-25
+
+- Added run history and artifact retention: a project picks a retention window in project settings, and the background sweep removes expired runs together with their screenshots and traces. Failed runs are kept twice as long, `RUN_RETENTION_DAYS` sets a server-wide fallback, and the default keeps everything forever.
+  - 新增运行记录与产物保留策略：项目设置中可选择保留时长，后台清理任务会把过期运行连同截图与 trace 一起删除；失败运行保留时长翻倍，`RUN_RETENTION_DAYS` 提供服务器级默认值，默认行为仍是永久保留。
+- Added artifact usage reporting and a safe manual cleanup: project settings shows how many runs, files and bytes the project keeps, and cleanup previews the exact file count and size before deleting anything.
+  - 新增产物占用统计与安全的手动清理：项目设置显示当前保留的运行数、文件数与占用空间，清理前会先预览确切的文件数量与体积。
+- Added run deletion: a single run can be deleted from its result page (owners and editors only) and a Check's older runs can be pruned while keeping the newest ones; deleting a run removes its screenshots and trace at the same time.
+  - 新增运行删除：可在结果页删除单次运行（仅 Owner 与 Editor），也可按「保留最近 N 次」清理某个检查的旧运行；删除运行时同步清理其截图与 trace。
+- Reclaimed files left behind by deleted Checks, Suites and projects, and expired one-off validation traces, without touching files that still belong to a run.
+  - 回收被删除的检查、Suite 与项目遗留的文件，以及过期的校验 trace，同时不会误删仍属于某次运行的文件。
+- Reduced artifact volume: a run now keeps screenshots for its first step, last step and failed steps instead of every step.
+  - 降低产物体积：运行只保留首步、末步与失败步骤的截图，不再为每个通过步骤都存图。
+- Made Check run history paged with `take` and `before` instead of a fixed newest 20, and returned `currentUserRole` with a run so the UI can hide destructive actions from viewers.
+  - 检查的运行历史改为 `take` 与 `before` 分页，不再固定只返回最近 20 条；运行详情返回 `currentUserRole`，便于界面向 Viewer 隐藏破坏性操作。
+- Added a Prisma migration for the project retention window.
+  - 新增 Prisma 迁移：项目运行保留时长。
+
 ## 0.4.1 - 2026-12-24
 
 - Added project knowledge bases: a new Knowledge section per project stores page modules, feature aliases, step templates, and global assertion rules, supports multiple named bases in one project, imports and exports JSON, and returns a built-in sample when a project has none.

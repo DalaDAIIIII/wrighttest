@@ -543,7 +543,14 @@ async function runTest(job: Job<TestJobData>) {
           : new Error(variableContext.redact(message));
       } finally {
         let screenshot: string | null = null;
-        if (!omitArtifactsForSecrets && !['executeSql', 'assertDatabaseResult', 'httpRequest'].includes(step.action)) {
+        // Screenshotting every passing step is what fills the artifact volume; keep the first step,
+        // the last step and any failure, which is what people actually inspect.
+        const screenshotWorthKeeping = Boolean(stepError) || index === 0 || index === steps.length - 1;
+        if (
+          screenshotWorthKeeping &&
+          !omitArtifactsForSecrets &&
+          !['executeSql', 'assertDatabaseResult', 'httpRequest'].includes(step.action)
+        ) {
           const screenshotName = `${testRunId}_step${index + 1}${stepError ? '_failed' : ''}.png`;
           const screenshotPath = path.join(SCREENSHOTS_DIR, screenshotName);
           try {

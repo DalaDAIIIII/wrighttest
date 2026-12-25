@@ -9,6 +9,7 @@ import { buildDataCaseSnapshot, getTestDataCases } from '../utils/test-data';
 import { isSecretVariableName } from '../utils/variable-context';
 import { decryptRunVariablesSnapshot } from '../services/project-variable-crypto';
 import { openArtifact, parseByteRange, resolveArtifactPath } from '../services/artifact-path';
+import { deleteRunFiles } from '../services/artifact-retention';
 import { resolveEffectiveRunEnvironmentId } from '../utils/run-environment';
 
 const TRACES_DIR = path.resolve(process.env.TRACES_DIR || './traces');
@@ -390,8 +391,10 @@ export async function runRoutes(fastify: FastifyInstance) {
 
     if (!run) return reply.status(404).send({ error: 'Run not found' });
     const { userId } = getAuthUser(req);
+    let currentUserRole: string | undefined;
     try {
-      await requireProjectRole(run.test.project.id, userId, ['OWNER', 'EDITOR', 'VIEWER']);
+      const access = await requireProjectRole(run.test.project.id, userId, ['OWNER', 'EDITOR', 'VIEWER']);
+      currentUserRole = access.member.role;
     } catch (error) {
       return reply.status(getProjectAccessStatusCode(error)).send({ error: error instanceof Error ? error.message : 'Forbidden' });
     }
@@ -417,6 +420,7 @@ export async function runRoutes(fastify: FastifyInstance) {
     }) : run.stepResults;
     return {
       ...publicRun,
+      currentUserRole,
       screenshots: screenshotUrls.filter(Boolean),
       stepResults,
       dataCaseVariables: maskSecretVariables(run.dataCaseVariables),
@@ -501,7 +505,7 @@ export async function runRoutes(fastify: FastifyInstance) {
     };
   });
 
-  fastify.get<{ Params: { id: string } }>('/tests/:id/runs', async (req, reply) => {
+  fastify.get<{ Params: { id: string }; Querystring: { take?: string; before?: string } }>('/tests/:id/runs', async (req, reply) => {
     const test = await prisma.test.findUnique({
       where: { id: req.params.id }
     });
@@ -515,15 +519,113 @@ export async function runRoutes(fastify: FastifyInstance) {
       return reply.status(getProjectAccessStatusCode(error)).send({ error: error instanceof Error ? error.message : 'Forbidden' });
     }
 
+    const requestedTake = Number(req.query.take ?? 20);
+    const take = Number.isFinite(requestedTake) ? Math.min(Math.max(Math.trunc(requestedTake), 1), 100) : 20;
+    // Cursor paging keeps older history reachable without loading the whole table.
+    const before = req.query.before ? new Date(req.query.before) : null;
+    const startedAtFilter = before && !Number.isNaN(before.getTime()) ? { startedAt: { lt: before } } : {};
+
     return prisma.testRun.findMany({
-      where: { testId: req.params.id },
+      where: { testId: req.params.id, ...startedAtFilter },
       select: {
         id: true, testId: true, status: true, startedAt: true, finishedAt: true,
         durationMs: true, error: true, currentStep: true, totalSteps: true,
         environmentId: true, dataCaseName: true, dataCaseIndex: true
       },
       orderBy: { startedAt: 'desc' },
-      take: 20
+      take
     });
+  });
+
+  fastify.delete<{ Params: { id: string } }>('/runs/:id', async (req, reply) => {
+    const run = await prisma.testRun.findUnique({
+      where: { id: req.params.id },
+      select: {
+        id: true,
+        status: true,
+        screenshots: true,
+        tracePath: true,
+        batchId: true,
+        suiteRunId: true,
+        test: { select: { projectId: true } }
+      }
+    });
+
+    if (!run) return reply.status(404).send({ error: 'Run not found' });
+
+    const { userId } = getAuthUser(req);
+    try {
+      await requireProjectRole(run.test.projectId, userId, ['OWNER', 'EDITOR']);
+    } catch (error) {
+      return reply.status(getProjectAccessStatusCode(error)).send({ error: error instanceof Error ? error.message : 'Forbidden' });
+    }
+
+    if (run.status === 'PENDING' || run.status === 'RUNNING') {
+      return reply.status(409).send({ error: 'This run is still in progress and cannot be deleted.' });
+    }
+    if (run.suiteRunId) {
+      return reply.status(409).send({ error: 'Runs that belong to a Suite run are deleted together with the Suite run.' });
+    }
+
+    const removal = await deleteRunFiles(run);
+    await prisma.testRun.delete({ where: { id: run.id } });
+
+    if (run.batchId) {
+      const remaining = await prisma.testRun.count({ where: { batchId: run.batchId } });
+      if (remaining === 0) await prisma.testRunBatch.deleteMany({ where: { id: run.batchId } });
+    }
+
+    return {
+      deleted: true,
+      deletedFiles: removal.deletedFiles,
+      freedBytes: removal.freedBytes
+    };
+  });
+
+  fastify.delete<{ Params: { id: string }; Querystring: { keep?: string } }>('/tests/:id/runs', async (req, reply) => {
+    const test = await prisma.test.findUnique({
+      where: { id: req.params.id },
+      select: { id: true, projectId: true }
+    });
+
+    if (!test) return reply.status(404).send({ error: 'Test not found' });
+
+    const { userId } = getAuthUser(req);
+    try {
+      await requireProjectRole(test.projectId, userId, ['OWNER', 'EDITOR']);
+    } catch (error) {
+      return reply.status(getProjectAccessStatusCode(error)).send({ error: error instanceof Error ? error.message : 'Forbidden' });
+    }
+
+    const requestedKeep = Number(req.query.keep ?? 20);
+    const keep = Number.isFinite(requestedKeep) ? Math.min(Math.max(Math.trunc(requestedKeep), 0), 1000) : 20;
+
+    const olderRuns = await prisma.testRun.findMany({
+      where: { testId: test.id },
+      select: { id: true, status: true, screenshots: true, tracePath: true, suiteRunId: true },
+      orderBy: { startedAt: 'desc' },
+      skip: keep
+    });
+
+    const deletable = olderRuns.filter((run) => !run.suiteRunId && (run.status === 'PASSED' || run.status === 'FAILED'));
+    let deletedFiles = 0;
+    let freedBytes = 0;
+    for (const run of deletable) {
+      const removal = await deleteRunFiles(run);
+      deletedFiles += removal.deletedFiles;
+      freedBytes += removal.freedBytes;
+    }
+
+    const deleted = deletable.length > 0
+      ? await prisma.testRun.deleteMany({ where: { id: { in: deletable.map((run) => run.id) } } })
+      : { count: 0 };
+
+    return {
+      deleted: deleted.count,
+      deletedFiles,
+      freedBytes,
+      kept: keep,
+      skipped: olderRuns.length - deletable.length
+    };
   });
 }

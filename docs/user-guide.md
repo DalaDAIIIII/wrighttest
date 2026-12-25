@@ -52,6 +52,14 @@ A Suite Run always uses a single environment for all of its Checks, so per-Check
 
 Use the Runs section for individual and Suite Run history. Open a result to inspect step status, duration, assertions, safe HTTP/SQL metadata, captured variable provenance, screenshots and the Playwright trace when available. Secret values are masked; Suite Run result pages show ordered child Checks and handoff metadata without disclosing secret contents.
 
+A run keeps a screenshot for its first step, its last step and every failed step, so a long passing Check no longer stores one image per step. Owners and editors can delete a single run from its result page, including its screenshots and trace.
+
+## Run history and artifact retention
+
+Project settings has a **Run history retention** window. Runs older than the window are removed together with their screenshots and traces; failed runs are kept twice as long, and files that no longer belong to any run are always reclaimed. The default is "keep runs forever", and `RUN_RETENTION_DAYS` in `.env` sets a server-wide fallback for projects that never chose a window.
+
+The same section shows how many runs, files and bytes the project currently keeps, and **Clean up artifacts** previews the exact file count and size before anything is deleted. The background sweep runs every six hours; deleting a run in the UI removes its artifacts immediately.
+
 ## Schedules
 
 Create a project schedule for a Check or Suite and choose its cron/timezone configuration. Confirm the target is safe to execute unattended and use test data that can be repeated without damaging real data.

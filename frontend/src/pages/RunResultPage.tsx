@@ -9,6 +9,7 @@ import {
   Image,
   Layout,
   message,
+  Modal,
   Progress,
   Row,
   Skeleton,
@@ -21,7 +22,7 @@ import {
 } from 'antd';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { autoRepairCheck, getRun, runTest, runTestWithEnvironment } from '../api/client';
+import { autoRepairCheck, deleteRun, getRun, runTest, runTestWithEnvironment } from '../api/client';
 import AppHeader from '../components/AppHeader';
 import AppFooter from '../components/AppFooter';
 import UserMenu from '../components/UserMenu';
@@ -205,6 +206,7 @@ export default function RunResultPage() {
   const [run, setRun] = useState<TestRun | null>(null);
   const [rerunning, setRerunning] = useState(false);
   const [repairing, setRepairing] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [expandedStepKeys, setExpandedStepKeys] = useState<number[]>([]);
   const [expandedMobileStep, setExpandedMobileStep] = useState<number | null>(null);
   const [focusedFailedStep, setFocusedFailedStep] = useState<number | null>(null);
@@ -377,6 +379,30 @@ export default function RunResultPage() {
     } finally {
       setRepairing(false);
     }
+  };
+
+  const handleDeleteRun = () => {
+    if (!run) return;
+    const projectId = run.test?.project?.id;
+    Modal.confirm({
+      title: t('runResult.deleteTitle'),
+      content: t('runResult.deleteDescription'),
+      okText: t('common.delete'),
+      okButtonProps: { danger: true },
+      centered: true,
+      onOk: async () => {
+        setDeleting(true);
+        try {
+          await deleteRun(run.id);
+          message.success(t('runResult.deleted'));
+          navigate(projectId ? `/projects/${projectId}/runs` : '/runs');
+        } catch {
+          message.error(t('runResult.deleteFailed'));
+        } finally {
+          setDeleting(false);
+        }
+      }
+    });
   };
 
   const traceSummaryCard = (
@@ -573,6 +599,11 @@ export default function RunResultPage() {
                     {run.testId && (
                       <Button href={`/tests/${run.testId}/edit`}>
                         {t('dashboard.editCheck')}
+                      </Button>
+                    )}
+                    {run.currentUserRole && run.currentUserRole !== 'VIEWER' && (
+                      <Button danger onClick={handleDeleteRun} loading={deleting}>
+                        {t('common.delete')}
                       </Button>
                     )}
                   </Space>

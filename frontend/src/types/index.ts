@@ -120,6 +120,8 @@ export interface Project {
   name: string;
   defaultEnvironmentId?: string | null;
   autoRepairOnFailure?: boolean;
+  /** Days of run history and artifacts to keep; 0 keeps everything, null falls back to the server default. */
+  runRetentionDays?: number | null;
   createdAt: string;
   _count?: { tests: number };
 }
@@ -557,6 +559,8 @@ export interface TestRun {
   }) | null;
   environment?: Environment | null;
   schedule?: Schedule | null;
+  /** Populated by GET /runs/:id so actions like delete can be hidden from viewers. */
+  currentUserRole?: ProjectRole;
 }
 
 export interface TestRunBatch {
