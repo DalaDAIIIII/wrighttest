@@ -1,6 +1,6 @@
 {
   "name": "wrighttest",
-  "version": "0.4.2",
+  "version": "0.4.3",
   "description": "Low-code UI test automation platform powered by Playwright",
   "private": true,
   "homepage": "https://wrighttest.com",

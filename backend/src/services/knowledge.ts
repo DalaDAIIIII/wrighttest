@@ -331,6 +331,11 @@ const MAX_STEPS_PER_FEATURE = 500;
 const SUPPORTED_ACTIONS = new Set([
   'goto',
   'click',
+  'hover',
+  'doubleClick',
+  'check',
+  'uncheck',
+  'dragTo',
   'fill',
   'press',
   'keyboardPress',
@@ -353,6 +358,11 @@ const SUPPORTED_ACTIONS = new Set([
 
 const SELECTOR_REQUIRED_ACTIONS = new Set([
   'click',
+  'hover',
+  'doubleClick',
+  'check',
+  'uncheck',
+  'dragTo',
   'fill',
   'press',
   'selectOption',
@@ -367,6 +377,7 @@ const SELECTOR_REQUIRED_ACTIONS = new Set([
 
 const VALUE_REQUIRED_ACTIONS = new Set([
   'goto',
+  'dragTo',
   'fill',
   'press',
   'keyboardPress',

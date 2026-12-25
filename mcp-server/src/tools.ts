@@ -4,7 +4,7 @@ import { jsonBody, redactStrings, WrightTestApi } from './api.js';
 import { analyzeRequirement, type RequirementPage } from './requirement-analysis.js';
 
 const StepSchema = z.object({
-  action: z.enum(['goto', 'click', 'fill', 'press', 'keyboardPress', 'selectOption', 'assertVisible', 'assertHidden', 'assertText', 'assertValue', 'assertURL', 'assertTitle', 'assertChecked', 'assertCount', 'waitForSelector', 'executeSql', 'assertDatabaseResult', 'generateData', 'captureValue', 'httpRequest']),
+  action: z.enum(['goto', 'click', 'hover', 'doubleClick', 'check', 'uncheck', 'dragTo', 'fill', 'press', 'keyboardPress', 'selectOption', 'assertVisible', 'assertHidden', 'assertText', 'assertValue', 'assertURL', 'assertTitle', 'assertChecked', 'assertCount', 'waitForSelector', 'executeSql', 'assertDatabaseResult', 'generateData', 'captureValue', 'httpRequest']),
   generator: z.enum(['username', 'email', 'password', 'uuid', 'string', 'number', 'boolean', 'date', 'timestamp', 'pattern']).optional(),
   generatorOptions: z.record(z.string().max(64), z.union([z.string().max(512), z.number().finite(), z.boolean()])).refine((options) => Object.keys(options).length <= 20).optional(),
   saveAs: z.string().regex(/^[A-Z][A-Z0-9_]{0,99}$/).optional(),

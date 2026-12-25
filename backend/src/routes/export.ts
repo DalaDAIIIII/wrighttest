@@ -166,9 +166,12 @@ export async function exportRoutes(fastify: FastifyInstance) {
       });
     }
 
-    const { testName, steps, testData } = parsePlaywrightSpec(body.data.code);
+    const { testName, steps, testData, skipped } = parsePlaywrightSpec(body.data.code);
     if (steps.length === 0) {
-      return reply.status(400).send({ error: 'No steps parsed from the provided code' });
+      return reply.status(400).send({
+        error: 'No steps parsed from the provided code',
+        skipped
+      });
     }
 
     const references = testData.flatMap((testCase) => Object.values(testCase.variables).flatMap((cell) => {
@@ -202,7 +205,8 @@ export async function exportRoutes(fastify: FastifyInstance) {
     return reply.status(201).send({
       test,
       parsedSteps: steps.length,
-      parsedTestDataCases: testData.length
+      parsedTestDataCases: testData.length,
+      skipped
     });
   });
 }

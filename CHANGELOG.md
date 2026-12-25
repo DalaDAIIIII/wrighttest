@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.4.3 - 2026-12-25
+
+- Importing a Playwright spec no longer drops unrepresentable code silently: the import response lists every skipped line with its line number, source code and a reason (page object method call, page object class or instance, control flow, multi-line statement, unsupported API), and the Check list shows them in a grouped dialog before opening the editor.
+  - 导入 Playwright spec 不再静默丢弃无法转换的代码：导入响应按行号、代码与原因（页面对象方法调用、页面对象类/实例、控制流、跨行语句、暂不支持的 API）逐条列出，导入后先以分组弹窗展示，再进入编辑器检查。
+- Made WrightTest's own export/import round-trip stable: every supported UI step is exported with a `// WRIGHTTEST_STEP` anchor that the importer restores verbatim, and the anchor consumes the statement rendered after it so a step is never imported twice.
+  - 平台自产的 spec 导出再导入保持稳定：所有受支持的 UI 步骤都会带 `// WRIGHTTEST_STEP` 锚点，导入端按锚点原样还原，并成对消费紧随其后的代码行，避免同一步骤被导入两次。
+- Fixed `waitForSelector` losing its timeout on export and being dropped on re-import; exported `.waitFor()` calls and hand-written ones now import as wait steps.
+  - 修复 `waitForSelector` 导出丢失超时、再导入时被丢弃的问题；导出的 `.waitFor()` 与手写同名调用都会作为等待步骤导入。
+- Page object code is now classified explicitly instead of guessed: a page object class is reported once and its method bodies are skipped as a block, `const x = new XxxPage(...)` is reported as a page object instance, and chained calls such as `await login.form.submit()` count as page object method calls.
+  - 页面对象代码改为显式识别：类声明只上报一行并整块跳过方法体，`const x = new XxxPage(...)` 上报为页面对象实例，`await login.form.submit()` 这类链式调用也识别为页面对象方法调用。
+- Imports calls that are wrapped over several lines: an `await` statement is merged until its brackets balance, whitespace outside string literals is normalized and full-line comments are dropped, while a statement that never closes is still reported as skipped instead of being imported in half.
+  - 支持跨行书写的调用：`await` 语句按括号配平逐行合并，字符串字面量之外的空白做归一化，整行注释被丢弃；始终未闭合的语句仍按跳过上报，不会只导入半句。
+- Added five step actions: `hover`, `doubleClick`, `check`, `uncheck` and `dragTo`. They are available in the Check editor, knowledge templates, validation previews, the MCP schemas and both directions of spec export/import; `dragTo` keeps the drop target locator in the step value.
+  - 新增五个步骤动作：`hover`、`doubleClick`、`check`、`uncheck`、`dragTo`。检查编辑器、知识库模板、校验预览、MCP schema 与 spec 双向导入导出均可用；`dragTo` 把拖拽目标定位器存放在步骤的 value 中。
+- Bumped the package version from 0.4.2 to 0.4.3: no behavior change.
+  - `package.json` 版本号 0.4.2 → 0.4.3：无行为变化。
+
 ## 0.4.2 - 2026-12-25
 
 - Added run history and artifact retention: a project picks a retention window in project settings, and the background sweep removes expired runs together with their screenshots and traces. Failed runs are kept twice as long, `RUN_RETENTION_DAYS` sets a server-wide fallback, and the default keeps everything forever.

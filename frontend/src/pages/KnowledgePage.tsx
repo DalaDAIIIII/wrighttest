@@ -53,6 +53,11 @@ type FeatureTarget = { pageId: string; featureIds: string[] };
 const ACTION_COLORS: Record<string, string> = {
   goto: 'blue',
   click: 'geekblue',
+  hover: 'geekblue',
+  doubleClick: 'geekblue',
+  check: 'geekblue',
+  uncheck: 'geekblue',
+  dragTo: 'geekblue',
   fill: 'purple',
   press: 'purple',
   keyboardPress: 'purple',

@@ -50,6 +50,25 @@ async function performValidationAction(page: Page, step: Step, selector: string)
       await locator.click({ timeout: 10000 });
       await page.waitForLoadState('domcontentloaded').catch(() => undefined);
       return;
+    case 'hover':
+      await locator.hover({ timeout: 10000 });
+      return;
+    case 'doubleClick':
+      await locator.dblclick({ timeout: 10000 });
+      await page.waitForLoadState('domcontentloaded').catch(() => undefined);
+      return;
+    case 'check':
+      await locator.check({ timeout: 10000 });
+      await page.waitForLoadState('domcontentloaded').catch(() => undefined);
+      return;
+    case 'uncheck':
+      await locator.uncheck({ timeout: 10000 });
+      await page.waitForLoadState('domcontentloaded').catch(() => undefined);
+      return;
+    case 'dragTo':
+      await locator.dragTo(resolveLocator(page, step.value ?? ''), { timeout: 10000 });
+      await page.waitForLoadState('domcontentloaded').catch(() => undefined);
+      return;
     case 'fill':
       await locator.fill(step.value ?? '', { timeout: 10000 });
       return;
@@ -371,7 +390,7 @@ export async function validateSteps(
         continue;
       }
 
-      if (['fill', 'press', 'selectOption', 'waitForSelector'].includes(step.action)) {
+      if (['fill', 'press', 'selectOption', 'waitForSelector', 'hover', 'doubleClick', 'check', 'uncheck', 'dragTo'].includes(step.action)) {
         try {
           await performValidationAction(page, step, step.selector);
           results.push({ index, status: 'ok', selector: step.selector, resolvedCount: 1 });

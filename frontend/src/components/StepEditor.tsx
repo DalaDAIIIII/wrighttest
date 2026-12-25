@@ -1,6 +1,8 @@
 import {
   AimOutlined,
+  CheckOutlined,
   CheckSquareOutlined,
+  CloseOutlined,
   DeleteOutlined,
   DatabaseOutlined,
   EditOutlined,
@@ -21,7 +23,9 @@ import {
   TagOutlined,
   UnorderedListOutlined,
   ThunderboltOutlined,
-  SaveOutlined
+  SaveOutlined,
+  SelectOutlined,
+  SwapOutlined
 } from '@ant-design/icons';
 import { Alert, Button, Card, Checkbox, Collapse, Dropdown, Input, InputNumber, message, Select, Space, Tag, Tooltip, Typography } from 'antd';
 import { useEffect, useState, type ReactNode } from 'react';
@@ -59,6 +63,11 @@ const ACTION_OPTIONS: ActionOption[] = [
   { value: 'httpRequest', icon: <GlobalOutlined />, group: 'API', needsSelector: false, needsValue: false, needsExpected: false },
   { value: 'goto', icon: <GlobalOutlined />, group: 'Actions', needsSelector: false, needsValue: true, needsExpected: false },
   { value: 'click', icon: <AimOutlined />, group: 'Actions', needsSelector: true, needsValue: false, needsExpected: false },
+  { value: 'hover', icon: <SelectOutlined />, group: 'Actions', needsSelector: true, needsValue: false, needsExpected: false },
+  { value: 'doubleClick', icon: <AimOutlined />, group: 'Actions', needsSelector: true, needsValue: false, needsExpected: false },
+  { value: 'check', icon: <CheckOutlined />, group: 'Actions', needsSelector: true, needsValue: false, needsExpected: false },
+  { value: 'uncheck', icon: <CloseOutlined />, group: 'Actions', needsSelector: true, needsValue: false, needsExpected: false },
+  { value: 'dragTo', icon: <SwapOutlined />, group: 'Actions', needsSelector: true, needsValue: true, needsExpected: false },
   { value: 'fill', icon: <EditOutlined />, group: 'Actions', needsSelector: true, needsValue: true, needsExpected: false },
   { value: 'press', icon: <KeyOutlined />, group: 'Actions', needsSelector: true, needsValue: true, needsExpected: false },
   { value: 'keyboardPress', icon: <KeyOutlined />, group: 'Actions', needsSelector: false, needsValue: true, needsExpected: false },
@@ -856,7 +865,7 @@ export default function StepEditor({ steps, onChange, readOnly = false, validati
                     />
                   ) : (
                     <VariableAutocompleteInput
-                      placeholder={step.action === 'goto' ? 'https://example.com' : t('step.valuePlaceholder')}
+                      placeholder={step.action === 'goto' ? 'https://example.com' : step.action === 'dragTo' ? t('step.selectorPlaceholder') : t('step.valuePlaceholder')}
                       value={step.value ?? ''}
                       style={{ width: '100%' }}
                       disabled={readOnly}

@@ -75,6 +75,10 @@ export function validateStepRequirements(step: Step): StepRequirementIssue | nul
       }
       return null;
     case 'click':
+    case 'hover':
+    case 'doubleClick':
+    case 'check':
+    case 'uncheck':
     case 'waitForSelector':
     case 'assertVisible':
     case 'assertHidden':
@@ -83,6 +87,11 @@ export function validateStepRequirements(step: Step): StepRequirementIssue | nul
         return { message: required('Target'), fields: { selector: required('Target') } };
       }
       return null;
+    case 'dragTo':
+      return buildIssue({
+        ...(step.selector?.trim() ? {} : { selector: required('Target') }),
+        ...(step.value?.trim() ? {} : { value: required('Drag target') })
+      });
     case 'fill':
       return buildIssue({
         ...(step.selector?.trim() ? {} : { selector: required('Target') }),

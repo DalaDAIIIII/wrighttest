@@ -392,8 +392,18 @@ export const getTest = (id: string) =>
 export const deleteTest = (id: string) =>
   api.delete(`/tests/${id}`);
 
+export type SpecImportSkipReason = 'pom_method' | 'pom_class' | 'multiline_continuation' | 'control_flow' | 'unsupported_api';
+
+export type SpecImportSkip = {
+  line: number;
+  code: string;
+  reason: SpecImportSkipReason;
+};
+
 export const importTestSpec = (projectId: string, code: string, name?: string) =>
-  api.post<{ test: Test; parsedSteps: number }>(`/projects/${projectId}/import`, { code, name }).then((r) => r.data);
+  api
+    .post<{ test: Test; parsedSteps: number; skipped: SpecImportSkip[] }>(`/projects/${projectId}/import`, { code, name })
+    .then((r) => r.data);
 
 export const runTest = (testId: string, dataCaseIndex?: number) =>
   api

@@ -12,7 +12,7 @@ export type SelectorAttempt = {
   error?: string | null;
 };
 
-export type TargetAction = 'click' | 'fill' | 'press' | 'selectOption' | 'waitForSelector';
+export type TargetAction = 'click' | 'hover' | 'doubleClick' | 'check' | 'uncheck' | 'dragTo' | 'fill' | 'press' | 'selectOption' | 'waitForSelector';
 
 const PLAYWRIGHT_ERROR_HINTS: Array<{ pattern: RegExp; message: string }> = [
   {

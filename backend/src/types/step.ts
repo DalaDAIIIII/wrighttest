@@ -2,6 +2,11 @@ export interface Step {
   action:
     | 'goto'
     | 'click'
+    | 'hover'
+    | 'doubleClick'
+    | 'check'
+    | 'uncheck'
+    | 'dragTo'
     | 'fill'
     | 'press'
     | 'keyboardPress'

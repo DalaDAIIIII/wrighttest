@@ -79,6 +79,16 @@ function formatStepAction(action?: string) {
       return 'Navigate to URL';
     case 'click':
       return 'Click element';
+    case 'hover':
+      return 'Hover element';
+    case 'doubleClick':
+      return 'Double click element';
+    case 'check':
+      return 'Check element';
+    case 'uncheck':
+      return 'Uncheck element';
+    case 'dragTo':
+      return 'Drag element';
     case 'fill':
       return 'Fill input';
     case 'press':

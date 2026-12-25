@@ -152,6 +152,10 @@ function validateRequiredStepFields(step: Step, t: (key: string) => string): Ste
       }
       return null;
     case 'click':
+    case 'hover':
+    case 'doubleClick':
+    case 'check':
+    case 'uncheck':
     case 'waitForSelector':
     case 'assertVisible':
     case 'assertHidden':
@@ -160,6 +164,11 @@ function validateRequiredStepFields(step: Step, t: (key: string) => string): Ste
         return { message: t('step.validation.targetRequired'), selector: t('step.validation.targetRequired') };
       }
       return null;
+    case 'dragTo':
+      return buildStepIssue({
+        ...(step.selector?.trim() ? {} : { selector: t('step.validation.targetRequired') }),
+        ...(step.value?.trim() ? {} : { value: t('step.validation.dragTargetRequired') })
+      });
     case 'fill':
       return buildStepIssue({
         ...(step.selector?.trim() ? {} : { selector: t('step.validation.targetRequired') }),

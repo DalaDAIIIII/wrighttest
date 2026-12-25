@@ -13,6 +13,11 @@ const { Text } = Typography;
 const EDITABLE_ACTIONS = new Set([
   'goto',
   'click',
+  'hover',
+  'doubleClick',
+  'check',
+  'uncheck',
+  'dragTo',
   'fill',
   'press',
   'keyboardPress',

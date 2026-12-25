@@ -5,6 +5,11 @@ export type AuthStateStatus = 'UNAVAILABLE' | 'REFRESHING' | 'AVAILABLE' | 'REFR
 export type StepAction =
   | 'goto'
   | 'click'
+  | 'hover'
+  | 'doubleClick'
+  | 'check'
+  | 'uncheck'
+  | 'dragTo'
   | 'fill'
   | 'press'
   | 'keyboardPress'

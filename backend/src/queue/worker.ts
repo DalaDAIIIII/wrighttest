@@ -51,6 +51,7 @@ function getStepTarget(step: Step) {
   if (step.action === 'generateData') return step.saveAs ? `{{${step.saveAs}}}` : '';
   if (step.action === 'goto') return step.value ?? '';
   if (step.action === 'press' || step.action === 'keyboardPress' || step.action === 'selectOption') return step.value ?? '';
+  if (step.action === 'dragTo') return [step.selector, step.value].filter(Boolean).join(' -> ');
   if ('selector' in step && step.selector) return step.selector;
   if ('expected' in step && step.expected) return step.expected;
   return '';
@@ -81,6 +82,21 @@ async function runSingleTargetAction(
       switch (action) {
         case 'click':
           await locator.click({ timeout: 10000 });
+          break;
+        case 'hover':
+          await locator.hover({ timeout: 10000 });
+          break;
+        case 'doubleClick':
+          await locator.dblclick({ timeout: 10000 });
+          break;
+        case 'check':
+          await locator.check({ timeout: 10000 });
+          break;
+        case 'uncheck':
+          await locator.uncheck({ timeout: 10000 });
+          break;
+        case 'dragTo':
+          await locator.dragTo(resolveLocator(page, step.value!), { timeout: 10000 });
           break;
         case 'fill':
           await locator.fill(step.value!);
@@ -140,6 +156,21 @@ async function runSingleTargetAction(
       switch (action) {
         case 'click':
           await locator.click({ timeout: 10000 });
+          break;
+        case 'hover':
+          await locator.hover({ timeout: 10000 });
+          break;
+        case 'doubleClick':
+          await locator.dblclick({ timeout: 10000 });
+          break;
+        case 'check':
+          await locator.check({ timeout: 10000 });
+          break;
+        case 'uncheck':
+          await locator.uncheck({ timeout: 10000 });
+          break;
+        case 'dragTo':
+          await locator.dragTo(resolveLocator(page, step.value!), { timeout: 10000 });
           break;
         case 'fill':
           await locator.fill(step.value!);
@@ -440,6 +471,21 @@ async function runTest(job: Job<TestJobData>) {
             break;
           case 'click':
             await runSingleTargetAction(page, index, 'click', step);
+            break;
+          case 'hover':
+            await runSingleTargetAction(page, index, 'hover', step);
+            break;
+          case 'doubleClick':
+            await runSingleTargetAction(page, index, 'doubleClick', step);
+            break;
+          case 'check':
+            await runSingleTargetAction(page, index, 'check', step);
+            break;
+          case 'uncheck':
+            await runSingleTargetAction(page, index, 'uncheck', step);
+            break;
+          case 'dragTo':
+            await runSingleTargetAction(page, index, 'dragTo', step);
             break;
           case 'fill':
             await runSingleTargetAction(page, index, 'fill', step);

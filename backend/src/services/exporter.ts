@@ -248,7 +248,36 @@ function httpRequestHelper() {
 }`;
 }
 
+const ANCHORED_STEP_ACTIONS = new Set<Step['action']>([
+  'goto',
+  'click',
+  'hover',
+  'doubleClick',
+  'check',
+  'uncheck',
+  'dragTo',
+  'fill',
+  'press',
+  'keyboardPress',
+  'selectOption',
+  'assertVisible',
+  'assertHidden',
+  'assertText',
+  'assertValue',
+  'assertURL',
+  'assertTitle',
+  'assertChecked',
+  'assertCount',
+  'waitForSelector'
+]);
+
 function stepToCode(step: Step, variables: Record<string, string>, useEnvVars: boolean, generatedNames: Set<string>, indent = '  '): string {
+  const code = renderStepCode(step, variables, useEnvVars, generatedNames, indent);
+  if (!ANCHORED_STEP_ACTIONS.has(step.action)) return code;
+  return `${indent}// WRIGHTTEST_STEP ${JSON.stringify(step)}\n${code}`;
+}
+
+function renderStepCode(step: Step, variables: Record<string, string>, useEnvVars: boolean, generatedNames: Set<string>, indent = '  '): string {
   const selectorExpr = step.selector ? selectorToExpression(step.selector, variables, useEnvVars, generatedNames) : '';
   const valueExpr = step.value ? templateToExpression(step.value, variables, useEnvVars, generatedNames) : '""';
   const expectedExpr = step.expected ? templateToExpression(step.expected, variables, useEnvVars, generatedNames) : '""';
@@ -267,6 +296,16 @@ function stepToCode(step: Step, variables: Record<string, string>, useEnvVars: b
       return `${indent}await page.goto(${valueExpr});`;
     case 'click':
       return `${indent}await ${selectorExpr}.click();`;
+    case 'hover':
+      return `${indent}await ${selectorExpr}.hover();`;
+    case 'doubleClick':
+      return `${indent}await ${selectorExpr}.dblclick();`;
+    case 'check':
+      return `${indent}await ${selectorExpr}.check();`;
+    case 'uncheck':
+      return `${indent}await ${selectorExpr}.uncheck();`;
+    case 'dragTo':
+      return `${indent}await ${selectorExpr}.dragTo(${selectorToExpression(step.value ?? '', variables, useEnvVars, generatedNames)});`;
     case 'fill':
       return `${indent}await ${selectorExpr}.fill(${valueExpr});`;
     case 'press':
@@ -297,8 +336,10 @@ function stepToCode(step: Step, variables: Record<string, string>, useEnvVars: b
       return `${indent}await expect(${selectorExpr}).toBeChecked();`;
     case 'assertCount':
       return `${indent}await expect(${selectorExpr}).toHaveCount(Number(${expectedExpr}));`;
-    case 'waitForSelector':
-      return `${indent}await ${selectorExpr}.waitFor();`;
+    case 'waitForSelector': {
+      const timeout = step.options?.timeout;
+      return `${indent}await ${selectorExpr}.waitFor(${typeof timeout === 'number' ? `{ timeout: ${timeout} }` : ''});`;
+    }
     default:
       return `${indent}// Unknown step: ${(step as Step).action}`;
   }

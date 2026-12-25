@@ -103,10 +103,29 @@ import type {
   Schedule,
   Suite
 } from '../types';
-import type { ArtifactUsage } from '../api/client';
+import type { ArtifactUsage, SpecImportSkip, SpecImportSkipReason } from '../api/client';
 
 const { Content } = Layout;
 const { Title, Text } = Typography;
+
+const IMPORT_SKIP_REASON_KEYS: Record<SpecImportSkipReason, string> = {
+  pom_method: 'project.importSkipReason.pomMethod',
+  pom_class: 'project.importSkipReason.pomClass',
+  multiline_continuation: 'project.importSkipReason.multilineContinuation',
+  control_flow: 'project.importSkipReason.controlFlow',
+  unsupported_api: 'project.importSkipReason.unsupportedApi'
+};
+
+const IMPORT_SKIP_REASON_ORDER: SpecImportSkipReason[] = ['pom_method', 'pom_class', 'multiline_continuation', 'control_flow', 'unsupported_api'];
+
+type ImportReport = {
+  testId: string | null;
+  testName: string;
+  parsedSteps: number;
+  skipped: SpecImportSkip[];
+};
+
+const MAX_SKIPPED_LINES_PER_REASON = 20;
 
 function formatBytes(bytes: number) {
   if (!bytes) return '0 B';
@@ -560,6 +579,7 @@ export default function ProjectPage() {
   const [loading, setLoading] = useState(true);
   const activeTab = resolveTabFromPathname(location.pathname);
   const [importing, setImporting] = useState(false);
+  const [importReport, setImportReport] = useState<ImportReport | null>(null);
   const [runCheckModalOpen, setRunCheckModalOpen] = useState(false);
   const [runCheckId, setRunCheckId] = useState<string | null>(null);
   const [runSuiteModalOpen, setRunSuiteModalOpen] = useState(false);
@@ -1425,20 +1445,36 @@ export default function ProjectPage() {
     }
   };
 
+  const importSkipGroups = useMemo(() => {
+    if (!importReport) return [];
+    return IMPORT_SKIP_REASON_ORDER.map((reason) => ({
+      reason,
+      entries: importReport.skipped.filter((entry) => entry.reason === reason)
+    })).filter((group) => group.entries.length > 0);
+  }, [importReport]);
+
   const handleImport = async (file: File) => {
     setImporting(true);
     try {
       const code = await file.text();
-      const { test, parsedSteps } = await importTestSpec(projectId!, code);
-      message.success(`Imported "${test.name}" — ${parsedSteps} steps`);
+      const { test, parsedSteps, skipped } = await importTestSpec(projectId!, code);
       await load();
-      navigate(`/tests/${test.id}/edit`);
+      if (skipped.length === 0) {
+        message.success(t('project.importSuccess', { name: test.name, count: parsedSteps }));
+        navigate(`/tests/${test.id}/edit`);
+        return;
+      }
+      setImportReport({ testId: test.id, testName: test.name, parsedSteps, skipped });
     } catch (error) {
-      const responseError =
+      const responseData =
         error && typeof error === 'object' && 'response' in error
-          ? (error as { response?: { data?: { error?: string } } }).response?.data?.error
-          : null;
-      message.error(typeof responseError === 'string' ? responseError : 'Import failed');
+          ? (error as { response?: { data?: { error?: string; skipped?: SpecImportSkip[] } } }).response?.data
+          : undefined;
+      if (responseData?.skipped?.length) {
+        setImportReport({ testId: null, testName: '', parsedSteps: 0, skipped: responseData.skipped });
+        return;
+      }
+      message.error(typeof responseData?.error === 'string' ? responseData.error : t('project.importFailed'));
     } finally {
       setImporting(false);
     }
@@ -2073,6 +2109,50 @@ export default function ProjectPage() {
   return (
     <Layout style={{ minHeight: 'auto', background: 'transparent' }}>
       {confirmModalContextHolder}
+      <Modal
+        open={Boolean(importReport)}
+        title={t('project.importSkippedTitle')}
+        width={640}
+        okText={importReport?.testId ? t('project.importSkippedContinue') : t('common.close')}
+        cancelButtonProps={{ style: { display: 'none' } }}
+        onOk={() => {
+          if (importReport?.testId) navigate(`/tests/${importReport.testId}/edit`);
+          setImportReport(null);
+        }}
+        onCancel={() => setImportReport(null)}
+      >
+        {importReport ? (
+          <Space direction="vertical" size="middle" style={{ width: '100%' }}>
+            <Text>
+              {importReport.parsedSteps > 0
+                ? t('project.importSkippedSummary', {
+                    name: importReport.testName,
+                    count: importReport.parsedSteps,
+                    skipped: importReport.skipped.length
+                  })
+                : t('project.importSkippedNothing', { skipped: importReport.skipped.length })}
+            </Text>
+            <Alert type="warning" showIcon message={t('project.importSkippedHint')} />
+            {importSkipGroups.map(({ reason, entries }) => (
+              <div key={reason}>
+                <Text strong>{`${t(IMPORT_SKIP_REASON_KEYS[reason])} (${entries.length})`}</Text>
+                <ul style={{ margin: '4px 0 0', paddingLeft: 20, maxHeight: 200, overflow: 'auto' }}>
+                  {entries.slice(0, MAX_SKIPPED_LINES_PER_REASON).map((entry) => (
+                    <li key={`${entry.line}-${entry.code}`} style={{ wordBreak: 'break-all' }}>
+                      <Text code>{`L${entry.line}`}</Text> <Text>{entry.code}</Text>
+                    </li>
+                  ))}
+                </ul>
+                {entries.length > MAX_SKIPPED_LINES_PER_REASON ? (
+                  <Text type="secondary">
+                    {t('project.importSkippedMoreLines', { count: entries.length - MAX_SKIPPED_LINES_PER_REASON })}
+                  </Text>
+                ) : null}
+              </div>
+            ))}
+          </Space>
+        ) : null}
+      </Modal>
       <AppHeader />
       <Content className="wt-surface-page" style={{ width: '100%', minWidth: 0 }}>
         <Row gutter={[24, 24]}>

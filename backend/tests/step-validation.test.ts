@@ -44,3 +44,24 @@ test('authentication checks can distinguish assertions from browser actions', ()
     true
   );
 });
+
+test('interaction steps require a target selector', () => {
+  for (const action of ['hover', 'doubleClick', 'check', 'uncheck'] as const) {
+    assert.equal(validateStepRequirements({ action, selector: '#target' }), null);
+    assert.deepEqual(validateStepRequirements({ action }), {
+      message: 'Target is required.',
+      fields: { selector: 'Target is required.' }
+    });
+  }
+});
+
+test('dragTo step requires both the source and the drag target', () => {
+  assert.equal(
+    validateStepRequirements({ action: 'dragTo', selector: '#card', value: "page.getByTestId('done')" }),
+    null
+  );
+  assert.deepEqual(validateStepRequirements({ action: 'dragTo', selector: '#card' }), {
+    message: 'Drag target is required.',
+    fields: { value: 'Drag target is required.' }
+  });
+});

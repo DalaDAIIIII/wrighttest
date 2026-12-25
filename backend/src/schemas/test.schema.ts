@@ -127,6 +127,11 @@ export const StepSchema = z.object({
   action: z.enum([
     'goto',
     'click',
+    'hover',
+    'doubleClick',
+    'check',
+    'uncheck',
+    'dragTo',
     'fill',
     'press',
     'keyboardPress',
