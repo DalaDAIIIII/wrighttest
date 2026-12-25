@@ -22,14 +22,22 @@
   - 新增失败检查的自动定位修复：仅当失败属于定位类且存在不同的唯一建议时才改写选择器，修复链路记录在新运行上，并重跑检查、最多两次；断言失败、数据驱动未选择用例、元素已定位却操作失败的情况只报告不改写。
 - Added automatic repair after a failure: a plain Check that lost its locator is queued to a background worker instead of waiting for someone to press Repair, and can be switched off per project with the new "Repair locators automatically after a failure" setting; Suite children, batch children and authentication refreshes stay manual.
   - 新增失败后自动修复：普通检查因定位失效失败时，会自动排队到后台 worker 处理，无需人工点击修复；可在项目设置中用「失败后自动修复定位器」开关关闭；Suite 子项、批量子项与认证刷新仍保持手动。
+- Deduplicated automatic repairs across backend instances with a Redis lock, so a queued repair and a manual repair request for the same Check can no longer both run and write competing runs; the lock is released when the attempt ends and expires on its own if the process dies mid-repair.
+  - 自动修复改为使用 Redis 锁跨实例去重：同一检查的排队修复与手动修复请求不会再并行执行、写入互相冲突的运行记录；修复结束时释放锁，进程中途退出时锁会自行过期。
+- Kept trial Checks out of automatic repair, so a failed knowledge trial is no longer queued for repair behind the scenes.
+  - 自动修复跳过试跑检查（`isTrial`），知识库试跑失败不会再被后台排队修复。
 - Added a per-step failure classification (`not_found`, `ambiguous`, `action_failed`, `other`) to run results so a broken locator can be told apart from a probable product defect.
   - 新增逐步骤失败分类（`not_found`、`ambiguous`、`action_failed`、`other`）并写入运行结果，用于区分定位器失效与疑似产品缺陷。
 - Improved failure notifications with a suspected-cause line, and flagged Checks that failed on a resolved element as a likely product defect on the overview.
   - 失败通知新增「疑似原因」说明行；概览页对「元素已定位但操作失败」的检查标记为疑似产品缺陷。
 - Added a project default environment: runs, validation, schedules, webhooks, Suite Runs and knowledge trials resolve the environment from the request, then the Check, then the project default, and validation interpolates project and environment variables into entry URLs, selectors, values and expected text.
   - 新增项目默认环境：运行、校验、定时任务、Webhook、Suite 运行与知识库试跑按「请求环境 → 检查自身环境 → 项目默认环境」解析；校验期会用项目变量与环境变量对入口 URL、选择器、值与期望值做插值。
+- Fixed clearing the project default environment from project settings: choosing "no default environment" submits `null` instead of an empty string, which the API rejected, and the field is only sent when it actually changed.
+  - 修复项目设置无法清空默认环境的问题：选择「无默认环境」时提交 `null` 而不是会被接口拒绝的空字符串，且只有该字段真实变化时才提交。
 - Added step revision history: every steps rewrite (manual save, automatic repair, knowledge verification, knowledge template overwrite, rollback) is stored as a revision with its source, the editor History drawer can restore one, a restore is itself recorded as a new rollback revision, and the newest 20 revisions are kept per Check.
   - 新增步骤修订历史：手动保存、自动修复、知识库校验修复、知识库模板覆盖与回退都会按来源记录为修订；编辑器历史抽屉可回退某个修订，回退本身也会记录为新的回退修订；每个检查保留最近 20 条。
+- Recorded a step revision only when the steps actually change, so saving the editor without edits or re-running a knowledge template overwrite with identical steps no longer writes an empty revision and pushes a real one out of the 20-revision window; steps that differ only in object key order count as unchanged.
+  - 步骤修订仅在内容真实变化时记录：编辑器保存但未改动、或用相同步骤重新执行知识库模板覆盖，都不会再写入空修订并挤掉一条真实历史；仅对象键序不同的步骤视为未变化。
 - Added inline selector suggestions in the Check editor: a failing step shows its suggested selector with an Apply action instead of only being rewritten silently on save.
   - 编辑器内联展示选择器建议：失败步骤直接显示建议选择器并提供「应用建议」操作，不再只在保存时静默改写。
 - Added background rechecks for generated knowledge Checks: the knowledge drawer queues a job that validates every generated Check, writes back working locator suggestions, confirms each rewrite with a second run, and reports progress plus a per-status summary.
